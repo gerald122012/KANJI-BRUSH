@@ -39,6 +39,27 @@ kanji con un sello rojo (tu dibujo dura la sesion; la mejor nota se guarda).
 - Los kanji (trazos, finales y pincel) estan en KanjiLibrary.cs, la revision
   en StrokeReview.cs y las zonas en BrushStudio.World.cs.
 
+## Diseno visual y sonido
+- Atardecer: sol bajo y calido con sombras suaves, niebla ligera y cielo en
+  degradado naranja-violeta (malla con colores, sin textura). Luna creciente.
+- Postproceso minimo en escritorio: bloom suave, vineta y color calido.
+  En VR queda apagado para no bajar los FPS.
+- Texturas generadas por codigo (pequenas, 64-256 px): papel washi con fibras
+  y bordes rasgados, madera oscura, piedra, yeso, cesped y agua con brillo.
+- Torii rojo con kasagi curvo y faroles de papel. Los faroles (andon, chochin
+  y linternas de piedra) se encienden al acercarte.
+- Bambu en el jardin (combinado en 3 mallas) y dos cerezos con petalos de
+  sakura (particulas ligeras, max. 140 por arbol).
+- Interfaz tipo pergamino (colores tinta, rojo y papel). Al aprobar un kanji:
+  salpicadura de tinta y el sello cae con un pequeno rebote.
+- Sonidos generados por codigo: viento, agua (rio y fuente, en 3D), pincel al
+  escribir y campana al aprobar.
+- URP (Performance URP Config): sombras a 22 m con mapa de 2048, luces
+  adicionales por pixel (max. 2 por objeto) para los faroles. La niebla no se
+  elimina al compilar (GraphicsSettings, Fog stripping personalizado).
+- Kanji Brush > Capturas de las zonas guarda imagenes de cada zona en Capturas/.
+  Codigo: BrushStudio.Look.cs, BrushStudio.Sound.cs y BrushStudio.Ui.cs.
+
 ## Pintar con presion continua
 El mouse no mide fuerza fisica; estas teclas simulan la carga sobre las cerdas:
 - Mantener clic izquierdo: comenzar con un trazo grueso y moverlo sobre el papel.

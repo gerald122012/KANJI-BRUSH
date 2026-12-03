@@ -14,7 +14,6 @@ namespace KanjiBrush
         const int OverlayResolution = 512;
         // Size in meters of the square where the model kanji is drawn on the paper.
         const float KanjiBox = .44f;
-        static readonly Color SkyColor = new Color(.55f, .72f, .86f);
         static readonly Color32 GuideColor = new Color32(40, 40, 40, 60);
         static readonly Color32 StartColor = new Color32(190, 40, 30, 170);
         static readonly Color32 DemoColor = new Color32(185, 30, 20, 225);
@@ -88,8 +87,10 @@ namespace KanjiBrush
         {
             virtualReality = virtualReality && xrRigPrefab != null;
             BuildRoom();
+            BuildSound();
             if (virtualReality)
             {
+                // Post-processing stays off in VR to keep the frame rate up.
                 Instantiate(xrRigPrefab, Vector3.zero, Quaternion.identity);
             }
             else
@@ -112,6 +113,7 @@ namespace KanjiBrush
                 walker.stepOffset = .2f;
                 walker.skinWidth = .02f;
                 cameraObject.transform.SetParent(player);
+                BuildPostProcessing(desktopCamera);
                 SetPractice(false);
                 UpdateCamera();
             }
@@ -139,6 +141,8 @@ namespace KanjiBrush
 
         void BuildRoom()
         {
+            BuildTextures();
+            BuildAtmosphere();
             BuildWorld();
             station = stations[0];
             // In VR everything is practiced at the room's table: SIGUIENTE goes through every kanji.
@@ -151,8 +155,8 @@ namespace KanjiBrush
             for (int y = 0; y < Resolution; y++)
                 for (int x = 0; x < Resolution; x++)
                     paperGrain[y * Resolution + x] = Mathf.PerlinNoise(x * .42f, y * .42f);
-            var paperMaterial = MakeMaterial(Color.white, true);
-            paperMaterial.mainTexture = ink;
+            // Transparent so the washi's torn edges show.
+            var paperMaterial = SpriteMaterial(ink, Color.white);
             // A quad's texture coordinates match local X/Y; rotate it to lie on the table.
             var paper = GameObject.CreatePrimitive(PrimitiveType.Quad);
             paper.name = "Paintable paper";
@@ -210,13 +214,6 @@ namespace KanjiBrush
             }
             Box("Undo button", new Vector3(.48f, .84f, .28f), new Vector3(.24f, .035f, .12f), wall);
             Label("DESHACER", new Vector3(.48f, .863f, .28f), .023f, Color.black).rotation = Quaternion.Euler(90, 0, 0);
-            var lightObject = new GameObject("Studio light", typeof(Light));
-            lightObject.transform.SetParent(transform);
-            lightObject.transform.rotation = Quaternion.Euler(50, -30, 0);
-            var light = lightObject.GetComponent<Light>();
-            light.type = LightType.Directional;
-            light.intensity = 1.3f;
-
             SetStation(station);
         }
 
@@ -408,6 +405,7 @@ namespace KanjiBrush
                 changed = true;
             }
             if (changed) DrawSheet(station);
+            if (review.Passed) Celebrate();
             RebuildOverlay();
             UpdateInfo();
         }
@@ -438,8 +436,7 @@ namespace KanjiBrush
         public void ClearPaper()
         {
             if (pixels == null) return;
-            var paper = new Color32(247, 241, 220, 255);
-            for (int i = 0; i < pixels.Length; i++) pixels[i] = paper;
+            System.Array.Copy(paperBase, pixels, pixels.Length);
             currentStroke.Clear();
             EndStroke();
             undoHistory.Clear();
@@ -462,6 +459,7 @@ namespace KanjiBrush
             // While writing, a far near plane keeps posts or branches from covering the paper.
             desktopCamera.nearClipPlane = active ? .6f : .01f;
             brush.gameObject.SetActive(active);
+            if (vignette != null) vignette.intensity.Override(active ? .16f : .3f);
             if (active)
             {
                 SetTarget(null);
@@ -560,7 +558,7 @@ namespace KanjiBrush
             {
                 desktopCamera.rect = new Rect(0, 0, 1, 1);
                 desktopCamera.fieldOfView = 65;
-                desktopCamera.backgroundColor = SkyColor;
+                desktopCamera.backgroundColor = FogColor;
                 return;
             }
             desktopCamera.backgroundColor = new Color(.17f, .20f, .18f);
@@ -719,6 +717,7 @@ namespace KanjiBrush
             float width = ShodoDynamics.Radius(radius, pressure);
             bool fresh = !previous.HasValue;
             strokeEndPressure = pressure;
+            brushActivity = Mathf.Max(brushActivity, Mathf.Clamp01(travel / 5) * (.35f + .65f * pressure));
             if (fresh)
             {
                 if (undoHistory.Count == UndoLimit) undoHistory.RemoveAt(0);
@@ -782,25 +781,27 @@ namespace KanjiBrush
                     byte red = (byte)Mathf.Min(old.r, Mathf.Lerp(247, tone, coverage));
                     byte green = (byte)Mathf.Min(old.g, Mathf.Lerp(241, tone, coverage));
                     byte blue = (byte)Mathf.Min(old.b, Mathf.Lerp(220, tone, coverage));
-                    pixels[index] = new Color32(red, green, blue, 255);
+                    pixels[index] = new Color32(red, green, blue, old.a);
                 }
         }
 
         void OnGUI()
         {
             if (virtualReality || station == null) return;
+            EnsureSkin();
+            GUI.skin = skin;
             if (!practicing)
             {
                 var near = targeted;
-                GUILayout.BeginArea(new Rect(16, 16, 410, near != null ? 330 : 210), GUI.skin.box);
-                GUILayout.Label("KANJI BRUSH | " + ZoneAt(player.position));
+                GUILayout.BeginArea(new Rect(16, 16, 420, near != null ? 370 : 240), GUI.skin.box);
+                GUILayout.Label(Title("KANJI BRUSH") + "   " + ZoneAt(player.position));
                 GUILayout.Label("Kanji completados: " + CompletedCount() + " de " + KanjiLibrary.All.Length);
                 GUILayout.Label("Clic: controlar la mirada | Mouse: mirar\nW A S D: caminar | Shift: caminar mas rapido\nEsc: liberar el cursor\nExplora: hay hojas pegadas en objetos (una puerta, un arbol, una roca...).");
                 if (near != null)
                 {
                     var kanji = near.Current;
                     GUILayout.Space(6);
-                    GUILayout.Label("Hoja pegada en " + near.objectName + ":");
+                    GUILayout.Label("<b>Hoja pegada en " + near.objectName + "</b>");
                     GUILayout.BeginHorizontal();
                     GUILayout.Label(ModelTexture(kanji), GUILayout.Width(84), GUILayout.Height(84));
                     int best = BestScore(kanji);
@@ -815,12 +816,12 @@ namespace KanjiBrush
             }
             GUILayout.BeginArea(new Rect(10, 16, panelWidth, Screen.height - 32), GUI.skin.box);
             panelScroll = GUILayout.BeginScrollView(panelScroll);
-            GUILayout.Label("KANJI BRUSH | " + station.zone + "\nHoja en " + station.objectName);
+            GUILayout.Label(Title("KANJI BRUSH") + "\n" + station.zone + " - hoja en " + station.objectName);
             GUILayout.BeginHorizontal();
             GUILayout.Label(ModelTexture(Current), GUILayout.Width(80), GUILayout.Height(80));
             GUILayout.Label("Se lee: " + Current.Reading + "\nSignifica: " + Current.Meaning + "\nTrazos: " + playerStrokes.Count + " / " + Current.Strokes.Length);
             GUILayout.EndHorizontal();
-            GUILayout.Label("Pincel recomendado: " + brushNames[Current.Brush]);
+            GUILayout.Label("Pincel recomendado: <b>" + brushNames[Current.Brush] + "</b>");
             if (GUILayout.Button(demoPlaying ? "Mostrando ejemplo... (clic: saltar)" : "Ver trazo de ejemplo (V)", GUILayout.Height(30))) StartDemo();
             int total = Current.Strokes.Length;
             if (demoPlaying)
@@ -835,7 +836,7 @@ namespace KanjiBrush
             GUI.enabled = true;
             if (review != null)
             {
-                GUILayout.Label("Puntuacion: " + review.Score + " / 100   Estrellas: " + review.Stars + " de 3");
+                GUILayout.Label("<size=16><b>" + review.Score + " / 100</b></size>   <color=" + RedHex + ">" + new string('*', review.Stars) + "</color> " + review.Stars + " de 3");
                 GUILayout.Label(review.Passed ? "Completado. Verde: bien | Naranja: regular | Rojo: corregir" : "Aun no: necesitas " + StrokeReview.PassScore + ". Mira los colores del papel.");
                 foreach (var note in review.Notes) GUILayout.Label("- " + note);
             }
@@ -876,6 +877,7 @@ namespace KanjiBrush
             if (GUILayout.Button("Dejar de escribir (E / Esc)", GUILayout.Height(28))) SetPractice(false);
             GUILayout.EndScrollView();
             GUILayout.EndArea();
+            DrawCelebration();
         }
 
         void BuildShodoBrush()
@@ -960,6 +962,9 @@ namespace KanjiBrush
             if (bristleMesh != null) Destroy(bristleMesh);
             foreach (var mesh in meshes) if (mesh != null) Destroy(mesh);
             foreach (var material in materials) if (material != null) Destroy(material);
+            DestroyLook();
+            DestroySound();
+            DestroyUi();
         }
     }
 }

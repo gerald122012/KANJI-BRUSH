@@ -26,28 +26,35 @@ namespace KanjiBrush
         }
 
         const int SheetResolution = 256;
-        static readonly Color LabelColor = new Color(.08f, .07f, .06f);
-        static readonly Color TargetColor = new Color(.75f, .12f, .05f);
-        Material wood, wall, floorWood, grass, gravel, fence, stone, water, lacquer, leaf, straw, pin;
+        // Labels are paper colored on a small dark wooden plaque, so they read on any object.
+        static readonly Color LabelColor = new Color(.96f, .91f, .80f);
+        static readonly Color TargetColor = new Color(1f, .55f, .35f);
+        Material wood, wall, floorWood, grass, gravel, fence, stone, water, lacquer, leaf, straw, pin, doorWood, black;
         readonly Dictionary<string, Color32[]> artByKanji = new Dictionary<string, Color32[]>();
         readonly Dictionary<string, Texture2D> modelTextures = new Dictionary<string, Texture2D>();
 
         void BuildWorld()
         {
-            wood = MakeMaterial(new Color(.25f, .12f, .065f));
-            wall = MakeMaterial(new Color(.57f, .64f, .59f));
-            floorWood = wood;
-            grass = MakeMaterial(new Color(.33f, .50f, .25f));
-            gravel = MakeMaterial(new Color(.66f, .63f, .57f));
-            fence = MakeMaterial(new Color(.45f, .30f, .17f));
-            stone = MakeMaterial(new Color(.47f, .46f, .44f));
-            water = MakeMaterial(new Color(.22f, .46f, .66f));
-            lacquer = MakeMaterial(new Color(.72f, .13f, .08f));
-            leaf = MakeMaterial(new Color(.20f, .42f, .18f));
-            straw = MakeMaterial(new Color(.80f, .70f, .45f));
+            // Dark woods, plaster, stone and water with generated textures (see BrushStudio.Look.cs).
+            wood = Textured(new Color(.36f, .21f, .13f), woodTexture, Vector2.one, .35f);
+            doorWood = Textured(new Color(.27f, .15f, .09f), woodTexture, Vector2.one, .3f);
+            wall = Textured(new Color(.84f, .80f, .73f), plasterTexture, Vector2.one, .1f);
+            floorWood = Textured(new Color(.62f, .44f, .29f), woodTexture, new Vector2(6, 1), .4f);
+            grass = Textured(new Color(.42f, .56f, .30f), noiseTexture, new Vector2(9, 10), .1f);
+            gravel = Textured(new Color(.80f, .76f, .70f), noiseTexture, new Vector2(14, 15), .05f);
+            fence = Textured(new Color(.48f, .32f, .20f), woodTexture, Vector2.one, .25f);
+            stone = Textured(new Color(.56f, .58f, .62f), stoneTexture, Vector2.one, .08f);
+            water = Textured(new Color(.24f, .45f, .58f), rippleTexture, new Vector2(2, 8), .95f);
+            waterMaterial = water;
+            lacquer = MakeMaterial(new Color(.84f, .20f, .10f));
+            lacquer.SetFloat("_Smoothness", .55f);
+            black = MakeMaterial(new Color(.08f, .06f, .06f));
+            black.SetFloat("_Smoothness", .4f);
+            leaf = MakeMaterial(new Color(.22f, .40f, .18f));
+            straw = MakeMaterial(new Color(.84f, .74f, .48f));
             pin = MakeMaterial(new Color(.75f, .1f, .07f));
 
-            Box("Outer ground", new Vector3(0, -.08f, 2), new Vector3(70, .1f, 70), MakeMaterial(new Color(.27f, .40f, .22f)));
+            Box("Outer ground", new Vector3(0, -.08f, 2), new Vector3(70, .1f, 70), Textured(new Color(.38f, .45f, .26f), noiseTexture, new Vector2(40, 40), .05f));
             BuildDojo();
             BuildGarden();
             BuildTemple();
@@ -65,6 +72,19 @@ namespace KanjiBrush
             Label("JARDIN >", new Vector3(2.44f, 2.45f, -.4f), .05f, Color.black).rotation = Quaternion.Euler(0, 90, 0);
             Label("< TEMPLO", new Vector3(-2.44f, 2.45f, -.4f), .05f, Color.black).rotation = Quaternion.Euler(0, -90, 0);
 
+            // Dark wooden pillars and ceiling beams, and a paper floor lamp (andon) that lights up.
+            foreach (float x in new[] { -2.4f, 2.4f })
+                foreach (float z in new[] { -1.4f, 2.3f })
+                    Box("Pillar", new Vector3(x, 1.5f, z), new Vector3(.16f, 3, .16f), wood);
+            foreach (float z in new[] { -.2f, 1.2f })
+                Box("Ceiling beam", new Vector3(0, 2.88f, z), new Vector3(4.8f, .14f, .16f), wood);
+            Box("Andon base", new Vector3(1.9f, .1f, 1.85f), new Vector3(.36f, .2f, .36f), wood);
+            foreach (float x in new[] { -.16f, .16f })
+                foreach (float z in new[] { -.16f, .16f })
+                    Box("Andon frame", new Vector3(1.9f + x, .5f, 1.85f + z), new Vector3(.03f, .8f, .03f), wood);
+            var andon = Box("Andon paper", new Vector3(1.9f, .55f, 1.85f), new Vector3(.3f, .5f, .3f), wood);
+            AddLantern(andon, new Color(.62f, .55f, .42f), new Color(1f, .9f, .66f), new Vector3(1.9f, .62f, 1.85f), 4.2f, 1.6f);
+
             // The practice table: one, two and three (stations[0], also the VR table).
             Box("Table", new Vector3(0, .75f, .7f), new Vector3(1.7f, .1f, 1), wood);
             foreach (float x in new[] { -.7f, .7f })
@@ -75,7 +95,7 @@ namespace KanjiBrush
             table.brushRest = new Vector3(.48f, .205f, -.1f);
 
             // 門: a closed wooden door in the front wall, with a sheet stuck on it.
-            Box("Door", new Vector3(-1.2f, 1.05f, -1.42f), new Vector3(1, 2.1f, .06f), fence);
+            Box("Door", new Vector3(-1.2f, 1.05f, -1.42f), new Vector3(1, 2.1f, .06f), doorWood);
             Box("Door frame", new Vector3(-1.74f, 1.1f, -1.42f), new Vector3(.08f, 2.2f, .1f), wood);
             Box("Door frame", new Vector3(-.66f, 1.1f, -1.42f), new Vector3(.08f, 2.2f, .1f), wood);
             Box("Door frame", new Vector3(-1.2f, 2.17f, -1.42f), new Vector3(1.16f, .08f, .1f), wood);
@@ -126,22 +146,30 @@ namespace KanjiBrush
             Box("River sign", new Vector3(9.25f, 1.3f, .5f), new Vector3(.05f, .68f, .84f), fence);
             AddSheet("Jardin", "el letrero del rio", new Vector3(9.223f, 1.3f, .5f), Vector3.left, Vector3.up, true, KanjiLibrary.Kawa);
 
-            // 山: mountains beyond the fence and a stone stele looking at them.
-            Cone("Mountain", new Vector3(7, 0, 15), 5, 7, stone);
-            Cone("Mountain snow", new Vector3(7, 5.2f, 15), 1.33f, 1.85f, MakeMaterial(new Color(.93f, .94f, .96f)));
-            Cone("Mountain", new Vector3(2.5f, 0, 14), 3.5f, 4.5f, stone);
-            Cone("Mountain", new Vector3(11.5f, 0, 14.5f), 3.8f, 5, stone);
+            // 山: mountains beyond the fence (violet in the evening haze) and a stone stele looking at them.
+            var mountain = MakeMaterial(new Color(.46f, .40f, .50f));
+            Cone("Mountain", new Vector3(7, 0, 15), 5, 7, mountain);
+            Cone("Mountain snow", new Vector3(7, 5.2f, 15), 1.33f, 1.85f, MakeMaterial(new Color(1f, .86f, .80f)));
+            Cone("Mountain", new Vector3(2.5f, 0, 14), 3.5f, 4.5f, mountain);
+            Cone("Mountain", new Vector3(11.5f, 0, 14.5f), 3.8f, 5, mountain);
             Box("Mountain stele", new Vector3(6.6f, .85f, 4.9f), new Vector3(.85f, 1.7f, .3f), stone);
             AddSheet("Jardin", "la piedra de la montana", new Vector3(6.6f, 1.25f, 4.748f), Vector3.back, Vector3.up, true, KanjiLibrary.Yama);
 
             // 石: a big rock in the corner of the garden.
-            Box("Big rock", new Vector3(7.6f, .62f, -3.4f), new Vector3(1.2f, 1.25f, 1), MakeMaterial(new Color(.40f, .40f, .39f)));
+            Box("Big rock", new Vector3(7.6f, .62f, -3.4f), new Vector3(1.2f, 1.25f, 1), Textured(new Color(.46f, .47f, .50f), stoneTexture, Vector2.one, .08f));
             foreach (var offset in new[] { new Vector3(-.85f, .2f, .1f), new Vector3(.8f, .15f, .3f) })
             {
                 var pebble = GameObject.CreatePrimitive(PrimitiveType.Sphere);
                 Place(pebble, "Rock", new Vector3(7.6f, 0, -3.4f) + offset, new Vector3(.6f, .45f, .55f), stone);
             }
             AddSheet("Jardin", "la roca", new Vector3(7.6f, .82f, -2.898f), Vector3.forward, Vector3.up, true, KanjiLibrary.Ishi);
+
+            // Bamboo along the fences, small stone lanterns and a cherry tree.
+            BambooGrove(new Vector3(2.9f, 0, 4.4f), new Vector3(5.6f, 0, 5.3f), 22, 3);
+            BambooGrove(new Vector3(3.0f, 0, -4.35f), new Vector3(6.3f, 0, -3.7f), 20, 9);
+            StoneLantern(new Vector3(9.0f, 0, -3.7f), 1);
+            StoneLantern(new Vector3(3.4f, 0, 2.2f), 1);
+            SakuraTree(new Vector3(10.4f, 0, 4.3f));
         }
 
         void BuildTemple()
@@ -153,37 +181,48 @@ namespace KanjiBrush
             WallAlongZ("Temple wall", -2.5f, -4.5f, -1.5f, .9f, stone);
             WallAlongZ("Temple wall", -2.5f, 2.5f, 5.5f, .9f, stone);
 
-            // Torii gate at the entrance
+            // Red torii at the entrance: vermilion posts on black bases, nuki, central strut with
+            // a black plaque, and a black kasagi whose ends curve upwards.
+            const float tx = -3.6f, tz = -.4f;
             foreach (float z in new[] { -1.35f, .55f })
             {
                 var post = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                Place(post, "Torii post", new Vector3(-3.6f, 1.3f, z), new Vector3(.16f, 1.3f, .16f), lacquer);
+                Place(post, "Torii post", new Vector3(tx, 1.38f, z), new Vector3(.2f, 1.38f, .2f), lacquer);
+                var foot = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                Place(foot, "Torii base", new Vector3(tx, .13f, z), new Vector3(.27f, .13f, .27f), black);
             }
-            Box("Torii kasagi", new Vector3(-3.6f, 2.68f, -.4f), new Vector3(.22f, .16f, 2.7f), MakeMaterial(new Color(.12f, .08f, .07f)));
-            Box("Torii nuki", new Vector3(-3.6f, 2.3f, -.4f), new Vector3(.14f, .12f, 2.2f), lacquer);
+            Box("Torii nuki", new Vector3(tx, 2.22f, tz), new Vector3(.14f, .15f, 2.6f), lacquer);
+            Box("Torii gakuzuka", new Vector3(tx, 2.46f, tz), new Vector3(.12f, .34f, .12f), lacquer);
+            Box("Torii plaque", new Vector3(tx + .07f, 2.45f, tz), new Vector3(.04f, .4f, .28f), black);
+            Box("Torii shimaki", new Vector3(tx, 2.69f, tz), new Vector3(.2f, .14f, 2.95f), lacquer);
+            Box("Torii kasagi", new Vector3(tx, 2.83f, tz), new Vector3(.26f, .16f, 3.0f), black);
+            foreach (float side in new[] { -1f, 1f })
+            {
+                var tip = Box("Torii kasagi end", new Vector3(tx, 2.88f, tz + side * 1.68f), new Vector3(.26f, .15f, .55f), black);
+                tip.transform.rotation = Quaternion.Euler(-side * 11, 0, 0);
+            }
+            // Two paper lanterns hang from the nuki and light up when you get close.
+            foreach (float z in new[] { -1.0f, .2f })
+            {
+                Box("Lantern cord", new Vector3(tx, 2.08f, z), new Vector3(.01f, .12f, .01f), black);
+                PaperLantern("Chochin", new Vector3(tx, 1.84f, z), new Color(.85f, .24f, .14f));
+            }
 
             // 火: a big stone lantern with a real flame light; the sheet is on its pillar.
             var lantern = new Vector3(-4.9f, 0, -2.6f);
             Box("Lantern base", lantern + new Vector3(0, .1f, 0), new Vector3(.9f, .2f, .9f), stone);
             Box("Lantern pillar", lantern + new Vector3(0, .7f, 0), new Vector3(.6f, 1, .6f), stone);
             Box("Lantern platform", lantern + new Vector3(0, 1.25f, 0), new Vector3(.8f, .1f, .8f), stone);
-            Box("Lantern fire box", lantern + new Vector3(0, 1.55f, 0), new Vector3(.5f, .5f, .5f), MakeMaterial(new Color(1, .78f, .38f), true));
+            var fireBox = Box("Lantern fire box", lantern + new Vector3(0, 1.55f, 0), new Vector3(.5f, .5f, .5f), stone);
             Box("Lantern roof", lantern + new Vector3(0, 1.88f, 0), new Vector3(.95f, .14f, .95f), stone);
             Box("Lantern top", lantern + new Vector3(0, 2.03f, 0), new Vector3(.3f, .16f, .3f), stone);
-            var flame = new GameObject("Lantern light", typeof(Light));
-            flame.transform.SetParent(transform);
-            flame.transform.position = lantern + new Vector3(.45f, 1.55f, 0);
-            var flameLight = flame.GetComponent<Light>();
-            flameLight.type = LightType.Point;
-            flameLight.color = new Color(1, .7f, .4f);
-            flameLight.range = 3.5f;
-            flameLight.intensity = 1.6f;
+            AddLantern(fireBox, new Color(.45f, .36f, .26f), new Color(1f, .82f, .5f), lantern + new Vector3(.45f, 1.55f, 0), 3.8f, 1.8f);
             AddSheet("Patio del templo", "la linterna de piedra", lantern + new Vector3(.302f, .72f, 0), Vector3.right, Vector3.up, true, KanjiLibrary.Hi);
 
             // 水: a stone water basin with a bamboo spout.
             var basin = new Vector3(-6.8f, 0, 4.3f);
             Box("Water basin", basin + new Vector3(0, .475f, 0), new Vector3(1.3f, .95f, .75f), stone);
-            var basinWater = Box("Basin water", basin + new Vector3(0, .955f, 0), new Vector3(1.1f, .02f, .55f), MakeMaterial(new Color(.3f, .55f, .75f), true));
+            var basinWater = Box("Basin water", basin + new Vector3(0, .955f, 0), new Vector3(1.1f, .02f, .55f), water);
             Destroy(basinWater.GetComponent<Collider>());
             Box("Spout post", basin + new Vector3(.45f, .9f, .5f), new Vector3(.08f, 1.8f, .08f), wood);
             var spout = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
@@ -193,20 +232,26 @@ namespace KanjiBrush
 
             // 日: the sun over the yard, and a stele facing it.
             var sun = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            Place(sun, "Sun", new Vector3(-9, 7.5f, 22), new Vector3(3, .05f, 3), MakeMaterial(new Color(.93f, .30f, .16f), true));
+            Place(sun, "Sun", SunPosition, new Vector3(3, .05f, 3), MakeMaterial(new Color(1f, .62f, .30f), true));
+            Destroy(sun.GetComponent<Collider>());
+            sun.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             sun.transform.rotation = Quaternion.Euler(90, 0, 0);
             Box("Sun stele", new Vector3(-9, .85f, 4.9f), new Vector3(.85f, 1.7f, .3f), stone);
             AddSheet("Patio del templo", "la piedra del sol", new Vector3(-9, 1.25f, 4.748f), Vector3.back, Vector3.up, true, KanjiLibrary.Nichi);
 
-            // 月: a crescent moon (a pale disc partly covered by a sky colored disc), and its stele.
-            var moon = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            Place(moon, "Moon", new Vector3(-26, 8, .3f), new Vector3(1.8f, .05f, 1.8f), MakeMaterial(new Color(.95f, .93f, .80f), true));
-            moon.transform.rotation = Quaternion.Euler(0, 0, 90);
-            var shadow = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            Place(shadow, "Moon shadow", new Vector3(-25.8f, 8.25f, .75f), new Vector3(1.6f, .05f, 1.6f), MakeMaterial(SkyColor, true));
-            shadow.transform.rotation = Quaternion.Euler(0, 0, 90);
+            // 月: a crescent moon rising in the violet sky, and its stele.
+            var moon = new GameObject("Moon", typeof(MeshFilter), typeof(MeshRenderer));
+            moon.transform.SetParent(transform);
+            moon.transform.SetPositionAndRotation(new Vector3(-26, 9, .3f), Quaternion.Euler(-20, 0, 0));
+            moon.GetComponent<MeshFilter>().sharedMesh = CrescentMesh(1.1f);
+            moon.GetComponent<MeshRenderer>().sharedMaterial = MakeMaterial(new Color(1f, .96f, .82f), true);
+            moon.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            AddHalo(new Vector3(-26.3f, 9, .3f), 4.5f, new Color(1f, .92f, .82f, .35f));
             Box("Moon stele", new Vector3(-11.1f, .85f, .3f), new Vector3(.3f, 1.7f, .85f), stone);
             AddSheet("Patio del templo", "la piedra de la luna", new Vector3(-10.948f, 1.25f, .3f), Vector3.right, Vector3.up, true, KanjiLibrary.Tsuki);
+
+            StoneLantern(new Vector3(-10.6f, 0, 3.0f), 1);
+            SakuraTree(new Vector3(-9.6f, 0, -3.3f));
         }
 
         // A sheet of paper stuck on an object; the paintable paper moves onto it while writing.
@@ -224,8 +269,7 @@ namespace KanjiBrush
             };
             station.sheetTexture = new Texture2D(SheetResolution, SheetResolution, TextureFormat.RGBA32, false);
             station.sheetTexture.wrapMode = TextureWrapMode.Clamp;
-            var sheetMaterial = MakeMaterial(Color.white, true);
-            sheetMaterial.mainTexture = station.sheetTexture;
+            var sheetMaterial = SpriteMaterial(station.sheetTexture, Color.white);
             var sheet = GameObject.CreatePrimitive(PrimitiveType.Quad);
             Place(sheet, "Kanji sheet - " + objectName, center + normal * .0005f, new Vector3(paperSize.x, paperSize.y, 1), sheetMaterial);
             sheet.transform.rotation = rotation;
@@ -240,7 +284,11 @@ namespace KanjiBrush
                     p.transform.rotation = rotation;
                     Destroy(p.GetComponent<Collider>());
                 }
-            station.sheetLabel = Label("", center + up * (paperSize.y * .5f + .07f) + normal * .004f, .03f, LabelColor).GetComponent<TextMesh>();
+            Vector3 labelPosition = center + up * (paperSize.y * .5f + .08f);
+            var plaque = Box("Label plaque", labelPosition + normal * .006f, new Vector3(.66f, .13f, .012f), doorWood);
+            plaque.transform.rotation = rotation;
+            Destroy(plaque.GetComponent<Collider>());
+            station.sheetLabel = Label("", labelPosition + normal * .014f, .03f, LabelColor).GetComponent<TextMesh>();
             station.sheetLabel.transform.rotation = rotation;
             stations.Add(station);
             DrawSheet(station);
@@ -367,9 +415,7 @@ namespace KanjiBrush
             if (artByKanji.TryGetValue(kanji.Id, out var art)) buffer = (Color32[])art.Clone();
             else
             {
-                buffer = new Color32[SheetResolution * SheetResolution];
-                var background = new Color32(247, 241, 220, 255);
-                for (int i = 0; i < buffer.Length; i++) buffer[i] = background;
+                buffer = (Color32[])sheetBase.Clone();
                 var mapping = PaperMapping(SheetResolution);
                 for (int i = 0; i < kanji.Strokes.Length; i++)
                     DrawBrushStroke(buffer, SheetResolution, kanji.Strokes[i], kanji.Ends[i], mapping, brushSizes[kanji.Brush], new Color32(25, 22, 20, 255), 0, 1);
@@ -378,7 +424,7 @@ namespace KanjiBrush
             {
                 var seal = new Vector2(SheetResolution * .9f, SheetResolution * .12f);
                 StampDisc(buffer, SheetResolution, seal, 15, 18, new Color32(190, 35, 25, 255));
-                StampDisc(buffer, SheetResolution, seal, 10, 12, new Color32(247, 241, 220, 255));
+                StampDisc(buffer, SheetResolution, seal, 10, 12, PaperTone);
                 StampDisc(buffer, SheetResolution, seal, 5, 6, new Color32(190, 35, 25, 255));
             }
             target.sheetTexture.SetPixels32(buffer);
@@ -394,7 +440,9 @@ namespace KanjiBrush
             if (modelTextures.TryGetValue(kanji.Id, out var texture)) return texture;
             const int size = 128;
             var buffer = new Color32[size * size];
-            for (int i = 0; i < buffer.Length; i++) buffer[i] = new Color32(247, 241, 220, 255);
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                    buffer[y * size + x] = WashiPixel(x * 2, y * 2, 0, 0, false);
             var mapping = new Mapping(size * .1f, size * .1f, size * .8f, size * .8f);
             for (int i = 0; i < kanji.Strokes.Length; i++)
                 DrawBrushStroke(buffer, size, kanji.Strokes[i], kanji.Ends[i], mapping, brushSizes[kanji.Brush], new Color32(25, 22, 20, 255), 0, 1);
@@ -421,7 +469,7 @@ namespace KanjiBrush
                             r += c.r; g += c.g; b += c.b;
                         }
                     int count = f * f;
-                    art[y * n + x] = new Color32((byte)(r / count), (byte)(g / count), (byte)(b / count), 255);
+                    art[y * n + x] = new Color32((byte)(r / count), (byte)(g / count), (byte)(b / count), sheetBase[y * n + x].a);
                 }
             return art;
         }
