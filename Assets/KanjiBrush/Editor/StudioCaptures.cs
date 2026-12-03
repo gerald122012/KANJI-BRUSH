@@ -24,8 +24,9 @@ namespace KanjiBrush.Editor
             public string name;
             public Vector3 position, target;
             public int station; // >= 0: writing view of that sheet
-            public View(string name, Vector3 position, Vector3 target, int station = -1)
-            { this.name = name; this.position = position; this.target = target; this.station = station; }
+            public bool screen, celebrate; // screen: whole Game view with the interface (needs the editor window)
+            public View(string name, Vector3 position, Vector3 target, int station = -1, bool screen = false, bool celebrate = false)
+            { this.name = name; this.position = position; this.target = target; this.station = station; this.screen = screen; this.celebrate = celebrate; }
         }
 
         static readonly View[] Views =
@@ -37,7 +38,12 @@ namespace KanjiBrush.Editor
             new View("5_templo", new Vector3(-2.9f, 1.7f, -.4f), new Vector3(-8.5f, 1.4f, 1.5f)),
             new View("6_templo_linterna", new Vector3(-3.2f, 1.5f, -1.3f), new Vector3(-4.9f, 1.2f, -2.6f)),
             new View("7_escribir_puerta", Vector3.zero, Vector3.zero, 1),
+            // With the interface: only when the editor has a window (not -batchmode).
+            new View("8_interfaz_explorar", new Vector3(-1.2f, 1.6f, -.2f), new Vector3(-1.2f, 1.3f, -1.4f), -1, true),
+            new View("9_interfaz_escribir", Vector3.zero, Vector3.zero, 1, true),
+            new View("10_sello_aprobado", Vector3.zero, Vector3.zero, 1, true, true),
         };
+        static int phase;
 
         static StudioCaptures()
         {
@@ -65,6 +71,12 @@ namespace KanjiBrush.Editor
             EditorSceneManager.OpenScene("Assets/KanjiBrush/Scenes/BrushDesktop.unity");
             EditorApplication.update -= Tick;
             EditorApplication.update += Tick;
+            if (!Application.isBatchMode)
+            {
+                // A big Game view, so the interface shots look like the real game window.
+                var gameView = EditorWindow.GetWindow(typeof(EditorWindow).Assembly.GetType("UnityEditor.GameView"));
+                gameView.maximized = true;
+            }
             EditorApplication.EnterPlaymode();
         }
 
@@ -78,9 +90,11 @@ namespace KanjiBrush.Editor
             var studio = Object.FindFirstObjectByType<BrushStudio>();
             var camera = Camera.main;
             if (studio == null || camera == null) return;
+            while (shot < Views.Length && Views[shot].screen && Application.isBatchMode) shot++;
             if (shot < Views.Length)
             {
                 var view = Views[shot];
+                if (view.screen) { ScreenShot(studio, camera, view); return; }
                 if (view.station >= 0 && !entered)
                 {
                     // Sit at the sheet first and let the example play for a moment.
@@ -95,6 +109,37 @@ namespace KanjiBrush.Editor
                 return;
             }
             Finish();
+        }
+
+        // Steps: set up the view, wait, ask Unity for a Game view screenshot, wait for it to be written.
+        static void ScreenShot(BrushStudio studio, Camera camera, View view)
+        {
+            string path = Path.Combine(SessionState.GetString(DirKey, "Capturas"), view.name + ".png");
+            switch (phase)
+            {
+                case 0:
+                    if (view.station >= 0) Invoke(studio, "EnterStation", Stations(studio)[view.station]);
+                    else camera.transform.SetPositionAndRotation(view.position, Quaternion.LookRotation(view.target - view.position));
+                    startTime += view.station >= 0 ? 6 : 1;
+                    phase = view.celebrate ? 1 : 2;
+                    return;
+                case 1:
+                    // Pretend the kanji was approved and catch the seal right after it lands.
+                    typeof(BrushStudio).GetMethod("Celebrate", Flags)?.Invoke(studio, null);
+                    startTime += .55;
+                    phase = 2;
+                    return;
+                case 2:
+                    ScreenCapture.CaptureScreenshot(path);
+                    startTime += 1;
+                    phase = 3;
+                    return;
+                default:
+                    if (view.station >= 0) Invoke(studio, "SetPractice", false);
+                    phase = 0;
+                    shot++;
+                    return;
+            }
         }
 
         static void Capture(BrushStudio studio, Camera camera, View view)

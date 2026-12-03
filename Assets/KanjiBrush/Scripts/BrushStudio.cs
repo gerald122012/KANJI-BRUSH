@@ -814,6 +814,14 @@ namespace KanjiBrush
                 GUILayout.EndArea();
                 return;
             }
+            // The camera only draws right of the panel, so paint the strip it leaves behind
+            // (otherwise old frames show through around the panel).
+            if (Event.current.type == EventType.Repaint)
+            {
+                GUI.color = new Color(.16f, .11f, .08f);
+                GUI.DrawTexture(new Rect(0, 0, desktopCamera.rect.x * Screen.width + 1, Screen.height), Texture2D.whiteTexture);
+                GUI.color = Color.white;
+            }
             GUILayout.BeginArea(new Rect(10, 16, panelWidth, Screen.height - 32), GUI.skin.box);
             panelScroll = GUILayout.BeginScrollView(panelScroll);
             GUILayout.Label(Title("KANJI BRUSH") + "\n" + station.zone + " - hoja en " + station.objectName);
