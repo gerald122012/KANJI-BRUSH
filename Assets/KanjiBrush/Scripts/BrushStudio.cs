@@ -6,20 +6,36 @@ using UnityEngine.XR.Interaction.Toolkit.Interactables;
 namespace KanjiBrush
 {
     // Both desktop input and the XR brush write through the same paper coordinates.
-    public sealed class BrushStudio : MonoBehaviour
+    public sealed partial class BrushStudio : MonoBehaviour
     {
         public bool virtualReality;
         public GameObject xrRigPrefab;
         const int Resolution = 1024;
-        readonly Vector3 paperCenter = new Vector3(0, .815f, .65f);
+        const int OverlayResolution = 512;
+        // Size in meters of the square where the model kanji is drawn on the paper.
+        const float KanjiBox = .44f;
+        static readonly Color SkyColor = new Color(.55f, .72f, .86f);
+        static readonly Color32 GuideColor = new Color32(40, 40, 40, 60);
+        static readonly Color32 StartColor = new Color32(190, 40, 30, 170);
+        static readonly Color32 DemoColor = new Color32(185, 30, 20, 225);
+        Vector3 paperCenter = new Vector3(0, .815f, .65f);
+        // Orientation of the current paper: lying on a table or stuck upright on an object.
+        Quaternion paperRotation = Quaternion.Euler(90, 0, 0);
+        Vector3 PaperRight => paperRotation * Vector3.right;
+        Vector3 PaperUp => paperRotation * Vector3.up;
+        Vector3 PaperNormal => paperRotation * Vector3.back;
+        // Brush frame: its local up is the paper normal (on a table, the identity).
+        Quaternion BrushFrame => Quaternion.LookRotation(PaperUp, PaperNormal);
         readonly Vector2 paperSize = new Vector2(.65f, .55f);
         Texture2D ink;
         Color32[] pixels;
+        Texture2D overlay;
+        Color32[] overlayPixels;
+        Transform paperQuad, overlayQuad;
         Transform brush;
         Camera desktopCamera;
         XRGrabInteractable grab;
         Vector2? previous;
-        int referenceIndex;
         int radius = 24;
         int brushPreset = 1;
         readonly int[] brushSizes = { 12, 24, 40 };
@@ -27,8 +43,6 @@ namespace KanjiBrush
         readonly List<Color32[]> undoHistory = new List<Color32[]>();
         const int UndoLimit = 12;
         bool showGuide = true;
-        bool[] guideMask;
-        Color32[] displayPixels;
         bool practicing;
         CharacterController walker;
         Transform player;
@@ -50,20 +64,36 @@ namespace KanjiBrush
         int strokeNumber;
         Vector2 strokeDirection = Vector2.right;
         float nextButtonTime;
-        readonly List<GameObject> referenceLines = new List<GameObject>();
         readonly List<Material> materials = new List<Material>();
-        Material referenceMaterial;
+        readonly List<Mesh> meshes = new List<Mesh>();
+
+        readonly List<Station> stations = new List<Station>();
+        Station station;
+        readonly List<Vector2[]> playerStrokes = new List<Vector2[]>();
+        readonly List<Vector2> currentStroke = new List<Vector2>();
+        readonly List<float> playerEndPressure = new List<float>();
+        float strokeEndPressure;
+        float demoPressure;
+        Station targeted;
+        ReviewResult review;
+        bool demoPlaying;
+        int demoStroke;
+        float demoT, demoPause, demoLinger;
+        bool waitForRelease;
+        TextMesh vrInfo;
+
+        KanjiData Current => station.Current;
 
         void Start()
         {
+            virtualReality = virtualReality && xrRigPrefab != null;
             BuildRoom();
-            if (virtualReality && xrRigPrefab != null)
+            if (virtualReality)
             {
                 Instantiate(xrRigPrefab, Vector3.zero, Quaternion.identity);
             }
             else
             {
-                virtualReality = false;
                 var cameraObject = new GameObject("Desktop Camera", typeof(Camera), typeof(AudioListener));
                 desktopCamera = cameraObject.GetComponent<Camera>();
                 desktopCamera.tag = "MainCamera";
@@ -71,7 +101,6 @@ namespace KanjiBrush
                 cameraObject.transform.LookAt(paperCenter);
                 desktopCamera.nearClipPlane = .01f;
                 desktopCamera.orthographic = true;
-                desktopCamera.backgroundColor = new Color(.17f, .20f, .18f);
                 desktopCamera.clearFlags = CameraClearFlags.SolidColor;
                 var playerObject = new GameObject("Desktop Player");
                 player = playerObject.transform;
@@ -110,19 +139,10 @@ namespace KanjiBrush
 
         void BuildRoom()
         {
-            var wood = MakeMaterial(new Color(.25f, .12f, .065f));
-            var wall = MakeMaterial(new Color(.57f, .64f, .59f));
-            var dark = MakeMaterial(new Color(.035f, .035f, .03f));
-            Box("Floor", new Vector3(0, -.06f, 1), new Vector3(5, .1f, 5), wood);
-            Box("Back wall", new Vector3(0, 1.5f, 2.4f), new Vector3(5, 3, .1f), wall);
-            Box("Left wall", new Vector3(-2.5f, 1.5f, .5f), new Vector3(.1f, 3, 4), wall);
-            Box("Right wall", new Vector3(2.5f, 1.5f, .5f), new Vector3(.1f, 3, 4), wall);
-            Box("Front wall", new Vector3(0, 1.5f, -1.5f), new Vector3(5, 3, .1f), wall);
-            Box("Ceiling", new Vector3(0, 3, .5f), new Vector3(5, .1f, 4), wall);
-            Box("Table", new Vector3(0, .75f, .7f), new Vector3(1.7f, .1f, 1), wood);
-            foreach (float x in new[] { -.7f, .7f })
-                foreach (float z in new[] { .35f, 1.05f })
-                    Box("Table leg", new Vector3(x, .35f, z), new Vector3(.08f, .7f, .08f), wood);
+            BuildWorld();
+            station = stations[0];
+            // In VR everything is practiced at the room's table: SIGUIENTE goes through every kanji.
+            if (virtualReality) station.kanji = KanjiLibrary.All;
 
             ink = new Texture2D(Resolution, Resolution, TextureFormat.RGBA32, false);
             ink.wrapMode = TextureWrapMode.Clamp;
@@ -131,23 +151,38 @@ namespace KanjiBrush
             for (int y = 0; y < Resolution; y++)
                 for (int x = 0; x < Resolution; x++)
                     paperGrain[y * Resolution + x] = Mathf.PerlinNoise(x * .42f, y * .42f);
-            ClearPaper();
             var paperMaterial = MakeMaterial(Color.white, true);
             paperMaterial.mainTexture = ink;
             // A quad's texture coordinates match local X/Y; rotate it to lie on the table.
             var paper = GameObject.CreatePrimitive(PrimitiveType.Quad);
             paper.name = "Paintable paper";
-            paper.transform.SetParent(transform);
-            paper.transform.position = paperCenter;
-            paper.transform.rotation = Quaternion.Euler(90, 0, 0);
-            paper.transform.localScale = new Vector3(paperSize.x, paperSize.y, 1);
+            paperQuad = paper.transform;
+            paperQuad.SetParent(transform);
+            paperQuad.rotation = Quaternion.Euler(90, 0, 0);
+            paperQuad.localScale = new Vector3(paperSize.x, paperSize.y, 1);
             paper.GetComponent<Renderer>().sharedMaterial = paperMaterial;
             Destroy(paper.GetComponent<Collider>());
+
+            // Guide, example strokes and review colors live on a transparent layer over the ink,
+            // so they never mix with what the player painted.
+            overlay = new Texture2D(OverlayResolution, OverlayResolution, TextureFormat.RGBA32, false);
+            overlay.wrapMode = TextureWrapMode.Clamp;
+            overlayPixels = new Color32[OverlayResolution * OverlayResolution];
+            var overlayMaterial = new Material(Shader.Find("Sprites/Default"));
+            overlayMaterial.mainTexture = overlay;
+            materials.Add(overlayMaterial);
+            var guideLayer = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            guideLayer.name = "Guide layer";
+            overlayQuad = guideLayer.transform;
+            overlayQuad.SetParent(transform);
+            overlayQuad.rotation = Quaternion.Euler(90, 0, 0);
+            overlayQuad.localScale = new Vector3(paperSize.x, paperSize.y, 1);
+            guideLayer.GetComponent<Renderer>().sharedMaterial = overlayMaterial;
+            Destroy(guideLayer.GetComponent<Collider>());
 
             var brushObject = new GameObject("Grabbable brush");
             brush = brushObject.transform;
             brush.SetParent(transform);
-            brush.position = new Vector3(.48f, 1.02f, .55f);
             BuildShodoBrush();
             var body = brushObject.AddComponent<Rigidbody>();
             body.useGravity = false;
@@ -156,11 +191,11 @@ namespace KanjiBrush
             grab.throwOnDetach = false;
             if (!virtualReality) { grab.enabled = false; }
 
-
-            referenceMaterial = MakeMaterial(new Color(.12f, .14f, .12f), true);
-            Box("Reference card", new Vector3(-.58f, 1.24f, 1.02f), new Vector3(.3f, .35f, .018f), MakeMaterial(new Color(.94f, .90f, .77f)));
-            if (virtualReality) Label("KANJI BRUSH", new Vector3(0, 1.8f, 1.3f), .07f, Color.white);
-            if (virtualReality) Label("Modelo", new Vector3(-.58f, 1.45f, 1f), .035f, Color.white);
+            if (virtualReality)
+            {
+                Label("KANJI BRUSH", new Vector3(0, 1.8f, 1.3f), .07f, Color.white);
+                vrInfo = Label("", new Vector3(.3f, 1.3f, 1.2f), .028f, Color.black).GetComponent<TextMesh>();
+            }
             Box("Clear button", new Vector3(.48f, .84f, .85f), new Vector3(.19f, .035f, .13f), wall);
             Box("Next button", new Vector3(.7f, .84f, .85f), new Vector3(.19f, .035f, .13f), wall);
             var clearText = Label("BORRAR", new Vector3(.48f, .863f, .85f), .023f, Color.black);
@@ -175,21 +210,25 @@ namespace KanjiBrush
             }
             Box("Undo button", new Vector3(.48f, .84f, .28f), new Vector3(.24f, .035f, .12f), wall);
             Label("DESHACER", new Vector3(.48f, .863f, .28f), .023f, Color.black).rotation = Quaternion.Euler(90, 0, 0);
-            ShowReference();
             var lightObject = new GameObject("Studio light", typeof(Light));
             lightObject.transform.SetParent(transform);
             lightObject.transform.rotation = Quaternion.Euler(50, -30, 0);
             var light = lightObject.GetComponent<Light>();
             light.type = LightType.Directional;
             light.intensity = 1.3f;
+
+            SetStation(station);
         }
 
         Transform Label(string value, Vector3 position, float size, Color color)
         {
-            var label = new GameObject(value, typeof(TextMesh));
+            var label = new GameObject(string.IsNullOrEmpty(value) ? "Label" : value, typeof(TextMesh));
             label.transform.SetParent(transform);
             label.transform.position = position;
             var text = label.GetComponent<TextMesh>();
+            var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            text.font = font;
+            label.GetComponent<MeshRenderer>().sharedMaterial = font.material;
             text.text = value;
             text.anchor = TextAnchor.MiddleCenter;
             text.fontSize = 64;
@@ -198,19 +237,29 @@ namespace KanjiBrush
             return label.transform;
         }
 
-        void ShowReference()
+        // Moves the shared paper and brush to a station's table and starts a fresh sheet.
+        void SetStation(Station target)
         {
-            foreach (var line in referenceLines) Destroy(line);
-            referenceLines.Clear();
-            // Geometric references avoid requiring a Japanese font on teammates' machines.
-            for (int i = 0; i <= referenceIndex; i++)
-            {
-                float y = 1.24f + (referenceIndex * .5f - i) * .075f;
-                float width = i == referenceIndex ? .23f : .17f;
-                referenceLines.Add(Box("Reference stroke", new Vector3(-.58f, y, 1.005f), new Vector3(width, .012f, .003f), referenceMaterial));
-            }
-            BuildGuide();
-            RefreshInk();
+            EndStroke();
+            StopDemo();
+            if (station != null && station.sheetRenderer != null) station.sheetRenderer.enabled = true;
+            station = target;
+            paperCenter = target.paper;
+            paperRotation = target.rotation;
+            paperQuad.SetPositionAndRotation(paperCenter + PaperNormal * .001f, paperRotation);
+            overlayQuad.SetPositionAndRotation(paperCenter + PaperNormal * .002f, paperRotation);
+            // The paintable paper covers the object's sheet while this station is active.
+            if (target.sheetRenderer != null) target.sheetRenderer.enabled = false;
+            brushPreset = Current.Brush;
+            radius = brushSizes[brushPreset];
+            ResetBrush();
+            ClearPaper();
+        }
+
+        void ResetBrush()
+        {
+            brush.position = paperCenter + station.brushRest;
+            brush.rotation = virtualReality ? Quaternion.identity : BrushFrame;
         }
 
         void SelectBrush(int index)
@@ -218,37 +267,157 @@ namespace KanjiBrush
             EndStroke();
             brushPreset = Mathf.Clamp(index, 0, 2);
             radius = brushSizes[brushPreset];
-        }
-
-        void BuildGuide()
-        {
-            guideMask = new bool[Resolution * Resolution];
-            for (int stroke = 0; stroke <= referenceIndex; stroke++)
-            {
-                float centerY = .5f + (referenceIndex * .5f - stroke) * .22f;
-                float width = stroke == referenceIndex ? .66f : .49f;
-                int left = Mathf.RoundToInt((.5f - width * .5f) * Resolution);
-                int right = Mathf.RoundToInt((.5f + width * .5f) * Resolution);
-                int center = Mathf.RoundToInt(centerY * Resolution);
-                for (int y = center - 16; y <= center + 16; y++)
-                    for (int x = left; x <= right; x++)
-                        guideMask[y * Resolution + x] = true;
-            }
+            RebuildOverlay();
         }
 
         void RefreshInk()
         {
             if (ink == null || pixels == null) return;
-            if (displayPixels == null) displayPixels = new Color32[pixels.Length];
-            for (int i = 0; i < pixels.Length; i++)
-            {
-                Color32 color = pixels[i];
-                if (showGuide && guideMask != null && guideMask[i])
-                    color = new Color32((byte)Mathf.Min(color.r, 202), (byte)Mathf.Min(color.g, 197), (byte)Mathf.Min(color.b, 180), 255);
-                displayPixels[i] = color;
-            }
-            ink.SetPixels32(displayPixels);
+            ink.SetPixels32(pixels);
             ink.Apply(false);
+        }
+
+        Mapping OverlayMapping() => PaperMapping(OverlayResolution);
+
+        Vector2 ToKanji(Vector2 uv) =>
+            new Vector2((uv.x - .5f) * paperSize.x / KanjiBox + .5f, (uv.y - .5f) * paperSize.y / KanjiBox + .5f);
+
+        Vector3 KanjiToWorld(Vector2 p) =>
+            paperCenter + PaperRight * ((p.x - .5f) * KanjiBox) + PaperUp * ((p.y - .5f) * KanjiBox);
+
+        // Redraws the transparent layer: faint model with red start points, or review colors.
+        void RebuildOverlay()
+        {
+            if (overlay == null || station == null) return;
+            for (int i = 0; i < overlayPixels.Length; i++) overlayPixels[i] = default;
+            var mapping = OverlayMapping();
+            var strokes = Current.Strokes;
+            for (int i = 0; i < strokes.Length; i++)
+            {
+                Color32 color;
+                if (review != null)
+                {
+                    float s = review.StrokeScores[i];
+                    color = s >= .75f ? new Color32(40, 150, 60, 150) : s >= .5f ? new Color32(225, 150, 30, 150) : new Color32(205, 40, 30, 150);
+                }
+                else if (showGuide) color = GuideColor;
+                else continue;
+                DrawBrushStroke(overlayPixels, OverlayResolution, strokes[i], Current.Ends[i], mapping, radius, color, 0, 1);
+            }
+            if (showGuide && review == null)
+                foreach (var stroke in strokes)
+                {
+                    Vector2 start = mapping.ToPixel(stroke[0]);
+                    StampDisc(overlayPixels, OverlayResolution, start, .016f * mapping.sx, .016f * mapping.sx, StartColor);
+                }
+            overlay.SetPixels32(overlayPixels);
+            overlay.Apply(false);
+        }
+
+        // The example: strokes are drawn one by one, in order, with the brush following them.
+        void StartDemo()
+        {
+            if (station == null) return;
+            EndStroke();
+            demoPlaying = true;
+            demoStroke = 0;
+            demoT = 0;
+            demoPause = .4f;
+            demoLinger = 0;
+            if (review != null) review = null;
+            RebuildOverlay();
+        }
+
+        void StopDemo()
+        {
+            if (!demoPlaying && demoLinger <= 0) return;
+            demoPlaying = false;
+            demoLinger = 0;
+            RebuildOverlay();
+        }
+
+        void UpdateDemo()
+        {
+            if (!demoPlaying)
+            {
+                if (demoLinger > 0)
+                {
+                    demoLinger -= Time.deltaTime;
+                    if (demoLinger <= 0) RebuildOverlay();
+                }
+                return;
+            }
+            if (demoPause > 0) { demoPause -= Time.deltaTime; demoPressure = 0; return; }
+            var line = Current.Strokes[demoStroke];
+            var end = Current.Ends[demoStroke];
+            float length = Mathf.Max(.05f, StrokeMath.Length(line));
+            // Slower near the ending so the thinning (or the stop) can be seen.
+            float speed = demoT > .7f ? .3f : .5f;
+            float next = Mathf.Min(1, demoT + Time.deltaTime * speed / length);
+            DrawBrushStroke(overlayPixels, OverlayResolution, line, end, OverlayMapping(), radius, DemoColor, demoT, next);
+            demoPressure = StrokeStyle.Pressure(end, next);
+            overlay.SetPixels32(overlayPixels);
+            overlay.Apply(false);
+            demoT = next;
+            if (demoT >= 1)
+            {
+                demoStroke++;
+                demoT = 0;
+                demoPause = .35f;
+                if (demoStroke >= Current.Strokes.Length)
+                {
+                    demoPlaying = false;
+                    demoLinger = 1.5f;
+                }
+            }
+        }
+
+        Vector3 DemoBrushPoint()
+        {
+            var strokes = Current.Strokes;
+            int index = Mathf.Min(demoStroke, strokes.Length - 1);
+            return KanjiToWorld(StrokeMath.Sample(strokes[index], demoT));
+        }
+
+        void RequestReview()
+        {
+            EndStroke();
+            if (playerStrokes.Count > 0) Evaluate();
+        }
+
+        void Evaluate()
+        {
+            demoPlaying = false;
+            demoLinger = 0;
+            int previousBest = BestScore(Current);
+            // In VR the brush always leaves the paper lightly, so endings are only checked on desktop.
+            review = virtualReality
+                ? StrokeReview.Evaluate(Current.Strokes, playerStrokes)
+                : StrokeReview.Evaluate(Current.Strokes, playerStrokes, Current.Ends, playerEndPressure);
+            bool changed = false;
+            if (review.Passed && review.Score >= previousBest)
+            {
+                // The object's sheet now shows the player's own kanji.
+                artByKanji[Current.Id] = CaptureArt();
+                changed = true;
+            }
+            if (review.Score > previousBest)
+            {
+                PlayerPrefs.SetInt("KanjiBrush.best." + Current.Id, review.Score);
+                PlayerPrefs.Save();
+                changed = true;
+            }
+            if (changed) DrawSheet(station);
+            RebuildOverlay();
+            UpdateInfo();
+        }
+
+        void UpdateInfo()
+        {
+            if (vrInfo == null || station == null) return;
+            string text = Current.Reading + " - " + Current.Meaning + "\nTrazos: " + playerStrokes.Count + "/" + Current.Strokes.Length;
+            if (review != null) text += "\nPuntuacion: " + review.Score + " (" + review.Stars + " de 3)\n" + review.Notes[0];
+            vrInfo.text = text;
         }
 
         public void UndoLastStroke()
@@ -258,7 +427,12 @@ namespace KanjiBrush
             int last = undoHistory.Count - 1;
             pixels = undoHistory[last];
             undoHistory.RemoveAt(last);
+            if (playerStrokes.Count > 0) playerStrokes.RemoveAt(playerStrokes.Count - 1);
+            if (playerEndPressure.Count > 0) playerEndPressure.RemoveAt(playerEndPressure.Count - 1);
+            review = null;
             RefreshInk();
+            RebuildOverlay();
+            UpdateInfo();
         }
 
         public void ClearPaper()
@@ -266,38 +440,47 @@ namespace KanjiBrush
             if (pixels == null) return;
             var paper = new Color32(247, 241, 220, 255);
             for (int i = 0; i < pixels.Length; i++) pixels[i] = paper;
+            currentStroke.Clear();
             EndStroke();
             undoHistory.Clear();
+            playerStrokes.Clear();
+            playerEndPressure.Clear();
+            review = null;
             RefreshInk();
-        }
-
-        bool NearDesk()
-        {
-            if (player == null) return false;
-            Vector3 offset = player.position - new Vector3(0, 0, -.08f);
-            offset.y = 0;
-            return offset.sqrMagnitude < 1.35f * 1.35f;
+            RebuildOverlay();
+            UpdateInfo();
         }
 
         void SetPractice(bool active)
         {
             EndStroke();
+            StopDemo();
             practicing = active;
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
             desktopCamera.orthographic = active;
+            // While writing, a far near plane keeps posts or branches from covering the paper.
+            desktopCamera.nearClipPlane = active ? .6f : .01f;
+            brush.gameObject.SetActive(active);
             if (active)
             {
-                desktopCamera.transform.position = paperCenter + new Vector3(0, 1.1f, -.16f);
-                desktopCamera.transform.LookAt(paperCenter);
+                SetTarget(null);
+                desktopCamera.transform.position = paperCenter + PaperNormal * 1.1f - PaperUp * .16f;
+                desktopCamera.transform.LookAt(paperCenter, PaperUp);
+                if (playerStrokes.Count == 0) StartDemo();
             }
             else
             {
                 desktopCamera.transform.localPosition = new Vector3(0, 1.6f, 0);
                 desktopCamera.transform.localRotation = Quaternion.Euler(lookPitch, 0, 0);
-                brush.position = new Vector3(.48f, 1.02f, .55f);
-                brush.rotation = Quaternion.identity;
+                ResetBrush();
             }
+        }
+
+        void EnterStation(Station target)
+        {
+            if (target != station) SetStation(target);
+            SetPractice(true);
         }
 
         void Walk()
@@ -331,14 +514,16 @@ namespace KanjiBrush
         void Update()
         {
             if (ink == null) return;
+            UpdateDemo();
             var keyboard = Keyboard.current;
             if (!virtualReality)
             {
                 if (keyboard != null)
                 {
                     if (practicing && (keyboard.escapeKey.wasPressedThisFrame || keyboard.eKey.wasPressedThisFrame)) SetPractice(false);
-                    else if (!practicing && NearDesk() && keyboard.eKey.wasPressedThisFrame) SetPractice(true);
+                    else if (!practicing && keyboard.eKey.wasPressedThisFrame && targeted != null) EnterStation(targeted);
                 }
+                if (!practicing) SetTarget(FindTarget());
                 UpdateCamera();
                 if (!practicing) { Walk(); return; }
                 DesktopPaint();
@@ -348,6 +533,8 @@ namespace KanjiBrush
             {
                 if (keyboard.cKey.wasPressedThisFrame) ClearPaper();
                 if (keyboard.nKey.wasPressedThisFrame) NextReference();
+                if (keyboard.vKey.wasPressedThisFrame) StartDemo();
+                if (keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame) RequestReview();
                 if (keyboard.digit1Key.wasPressedThisFrame) SelectBrush(0);
                 if (keyboard.digit2Key.wasPressedThisFrame) SelectBrush(1);
                 if (keyboard.digit3Key.wasPressedThisFrame) SelectBrush(2);
@@ -357,20 +544,26 @@ namespace KanjiBrush
 
         void NextReference()
         {
-            referenceIndex = (referenceIndex + 1) % 3;
-            ShowReference();
+            if (station.kanji.Length < 2) return;
+            station.index = (station.index + 1) % station.kanji.Length;
+            DrawSheet(station);
+            brushPreset = Current.Brush;
+            radius = brushSizes[brushPreset];
             ClearPaper();
+            StartDemo();
         }
 
         void UpdateCamera()
         {
-            panelWidth = Mathf.Clamp(Screen.width * .23f, 170, 270);
+            panelWidth = Mathf.Clamp(Screen.width * .23f, 190, 290);
             if (!practicing)
             {
                 desktopCamera.rect = new Rect(0, 0, 1, 1);
                 desktopCamera.fieldOfView = 65;
+                desktopCamera.backgroundColor = SkyColor;
                 return;
             }
+            desktopCamera.backgroundColor = new Color(.17f, .20f, .18f);
             float left = Mathf.Min(.36f, (panelWidth + 20) / Mathf.Max(1, Screen.width));
             desktopCamera.rect = new Rect(left, 0, 1 - left, 1);
             float aspect = Mathf.Max(.1f, Screen.width * (1 - left) / Mathf.Max(1, Screen.height));
@@ -382,10 +575,27 @@ namespace KanjiBrush
             var mouse = Mouse.current;
             if (mouse == null || desktopCamera == null) return;
             Vector2 screen = mouse.position.ReadValue();
+            if (demoPlaying)
+            {
+                // A click inside the paper skips the example.
+                if (mouse.leftButton.wasPressedThisFrame && desktopCamera.pixelRect.Contains(screen)) { StopDemo(); waitForRelease = true; }
+                else
+                {
+                    brush.rotation = BrushFrame * Quaternion.Euler(-8, 0, -16);
+                    brush.position = DemoBrushPoint() - brush.TransformVector(Vector3.down * .18f) + PaperNormal * (demoPause > 0 ? .018f : 0);
+                    DeformBristles(demoPause > 0 ? 0 : demoPressure);
+                    return;
+                }
+            }
+            if (waitForRelease)
+            {
+                if (mouse.leftButton.isPressed) return;
+                waitForRelease = false;
+            }
             if (!desktopCamera.pixelRect.Contains(screen)) { EndStroke(); return; }
 
             var ray = desktopCamera.ScreenPointToRay(screen);
-            var plane = new Plane(Vector3.up, paperCenter);
+            var plane = new Plane(PaperNormal, paperCenter);
             if (plane.Raycast(ray, out float distance))
             {
                 Vector3 point = ray.GetPoint(distance);
@@ -409,8 +619,8 @@ namespace KanjiBrush
                         tuftAxis = new Vector2(tuftAxis.x * Mathf.Cos(angle) - tuftAxis.y * Mathf.Sin(angle), tuftAxis.x * Mathf.Sin(angle) + tuftAxis.y * Mathf.Cos(angle));
                     }
                     nibTilt = .3f;
-                    brush.rotation = Quaternion.Euler(-8, 0, -16);
-                    brush.position = point - brush.TransformVector(Vector3.down * .18f) + Vector3.up * (down ? 0 : .018f);
+                    brush.rotation = BrushFrame * Quaternion.Euler(-8, 0, -16);
+                    brush.position = point - brush.TransformVector(Vector3.down * .18f) + PaperNormal * (down ? 0 : .018f);
                     DeformBristles(down ? contactPressure : 0);
                 }
                 if (inside && down) { Paint(uv, contactPressure); return; }
@@ -421,12 +631,24 @@ namespace KanjiBrush
         void EndStroke()
         {
             // Never invent a tail beyond the player's final contact position.
+            bool finished = previous.HasValue && currentStroke.Count > 0;
             if (previous.HasValue) strokeNumber++;
+            if (finished)
+            {
+                if (currentStroke.Count == 1) currentStroke.Add(currentStroke[0]);
+                playerStrokes.Add(currentStroke.ToArray());
+                playerEndPressure.Add(strokeEndPressure);
+            }
+            currentStroke.Clear();
             previous = null;
             lastRadius = .45f;
             contactPressure = 0;
             lastPressure = 0;
             if (bristles != null) DeformBristles(0);
+            if (!finished || station == null) return;
+            // The review runs by itself once the kanji has all its strokes.
+            if (playerStrokes.Count == Current.Strokes.Length) Evaluate();
+            else UpdateInfo();
         }
 
         void DeformBristles(float pressure)
@@ -435,7 +657,7 @@ namespace KanjiBrush
             // Fan and bend the tuft while keeping its endpoint at the paper contact.
             float worldWidth = ShodoDynamics.Radius(radius, pressure) / Resolution * paperSize.x;
             float fan = Mathf.Lerp(.75f, Mathf.Clamp(worldWidth / .011f, .75f, 5.5f), pressure);
-            Vector3 localSide = brush.InverseTransformDirection(new Vector3(tuftAxis.x, 0, tuftAxis.y));
+            Vector3 localSide = brush.InverseTransformDirection(PaperRight * tuftAxis.x + PaperUp * tuftAxis.y);
             for (int i = 0; i < restingBristles.Length; i++)
             {
                 Vector3 v = restingBristles[i];
@@ -454,14 +676,15 @@ namespace KanjiBrush
         void XRPaint()
         {
             Vector3 tip = brush.TransformPoint(new Vector3(0, -.18f, 0));
-            float height = tip.y - paperCenter.y;
+            float height = Vector3.Dot(tip - paperCenter, PaperNormal);
             if (grab.isSelected && Mathf.Abs(height) < .018f && ToPaper(tip, out Vector2 uv))
             {
+                if (demoPlaying) StopDemo();
                 float target = Mathf.InverseLerp(.018f, -.012f, height);
                 contactPressure = ShodoDynamics.Pressure(contactPressure, target, Time.deltaTime, 8);
-                Vector3 projected = Vector3.ProjectOnPlane(brush.up, Vector3.up);
+                Vector3 projected = Vector3.ProjectOnPlane(brush.up, PaperNormal);
                 nibTilt = Mathf.Clamp01(projected.magnitude);
-                if (projected.sqrMagnitude > .001f) tuftAxis = new Vector2(projected.x, projected.z).normalized;
+                if (projected.sqrMagnitude > .001f) tuftAxis = new Vector2(Vector3.Dot(projected, PaperRight), Vector3.Dot(projected, PaperUp)).normalized;
                 DeformBristles(contactPressure);
                 Paint(uv, contactPressure);
                 return;
@@ -483,7 +706,8 @@ namespace KanjiBrush
 
         bool ToPaper(Vector3 world, out Vector2 uv)
         {
-            uv = new Vector2((world.x - paperCenter.x) / paperSize.x + .5f, .5f + (world.z - paperCenter.z) / paperSize.y);
+            Vector3 offset = world - paperCenter;
+            uv = new Vector2(Vector3.Dot(offset, PaperRight) / paperSize.x + .5f, Vector3.Dot(offset, PaperUp) / paperSize.y + .5f);
             return uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1;
         }
 
@@ -494,12 +718,16 @@ namespace KanjiBrush
             float travel = Vector2.Distance(start, end);
             float width = ShodoDynamics.Radius(radius, pressure);
             bool fresh = !previous.HasValue;
+            strokeEndPressure = pressure;
             if (fresh)
             {
                 if (undoHistory.Count == UndoLimit) undoHistory.RemoveAt(0);
                 undoHistory.Add((Color32[])pixels.Clone());
+                currentStroke.Clear();
+                if (review != null) { review = null; RebuildOverlay(); }
             }
             if (!fresh && travel < .2f && width <= lastRadius + .3f) return;
+            currentStroke.Add(ToKanji(uv));
             if (travel > .1f)
             {
                 strokeDirection = (end - start).normalized;
@@ -560,65 +788,92 @@ namespace KanjiBrush
 
         void OnGUI()
         {
-            if (virtualReality) return;
+            if (virtualReality || station == null) return;
             if (!practicing)
             {
-                GUILayout.BeginArea(new Rect(16, 16, 370, 175), GUI.skin.box);
-                GUILayout.Label("KANJI BRUSH | Explorar el cuarto");
-                GUILayout.Label("Clic: controlar la mirada | Mouse: mirar\nW A S D: caminar | Shift: caminar mas rapido\nEsc: liberar el cursor");
-                GUILayout.Space(10);
-                GUILayout.Label(NearDesk() ? "E: sentarte a practicar caligrafia" : "Acercate a la mesa para practicar.");
-                if (NearDesk() && GUILayout.Button("Practicar caligrafia (E)", GUILayout.Height(32))) SetPractice(true);
+                var near = targeted;
+                GUILayout.BeginArea(new Rect(16, 16, 410, near != null ? 330 : 210), GUI.skin.box);
+                GUILayout.Label("KANJI BRUSH | " + ZoneAt(player.position));
+                GUILayout.Label("Kanji completados: " + CompletedCount() + " de " + KanjiLibrary.All.Length);
+                GUILayout.Label("Clic: controlar la mirada | Mouse: mirar\nW A S D: caminar | Shift: caminar mas rapido\nEsc: liberar el cursor\nExplora: hay hojas pegadas en objetos (una puerta, un arbol, una roca...).");
+                if (near != null)
+                {
+                    var kanji = near.Current;
+                    GUILayout.Space(6);
+                    GUILayout.Label("Hoja pegada en " + near.objectName + ":");
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label(ModelTexture(kanji), GUILayout.Width(84), GUILayout.Height(84));
+                    int best = BestScore(kanji);
+                    GUILayout.Label("Se lee: " + kanji.Reading + "\nSignifica: " + kanji.Meaning + "\nTrazos: " + kanji.Strokes.Length +
+                        " | Pincel: " + brushNames[kanji.Brush] + (best >= 0 ? "\nMejor puntuacion: " + best : ""));
+                    GUILayout.EndHorizontal();
+                    if (GUILayout.Button("Escribir este kanji en la hoja (E)", GUILayout.Height(32))) EnterStation(near);
+                }
+                else GUILayout.Label("Acercate y mira una hoja para leerla.");
                 GUILayout.EndArea();
                 return;
             }
             GUILayout.BeginArea(new Rect(10, 16, panelWidth, Screen.height - 32), GUI.skin.box);
             panelScroll = GUILayout.BeginScrollView(panelScroll);
-            GUILayout.Label("KANJI BRUSH | Shodo");
-            GUILayout.Label("Pincel: " + brushNames[brushPreset]);
-            for (int i = 0; i < brushNames.Length; i++)
-                if (GUILayout.Button((brushPreset == i ? "> " : "") + brushNames[i] + " (" + (i + 1) + ")", GUILayout.Height(28))) SelectBrush(i);
-            bool guide = GUILayout.Toggle(showGuide, "Kanji tenue para repasar");
-            if (guide != showGuide) { showGuide = guide; RefreshInk(); }
-            GUI.enabled = undoHistory.Count > 0;
-            if (GUILayout.Button("Deshacer ultimo trazo (Ctrl+Z)", GUILayout.Height(30))) UndoLastStroke();
+            GUILayout.Label("KANJI BRUSH | " + station.zone + "\nHoja en " + station.objectName);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(ModelTexture(Current), GUILayout.Width(80), GUILayout.Height(80));
+            GUILayout.Label("Se lee: " + Current.Reading + "\nSignifica: " + Current.Meaning + "\nTrazos: " + playerStrokes.Count + " / " + Current.Strokes.Length);
+            GUILayout.EndHorizontal();
+            GUILayout.Label("Pincel recomendado: " + brushNames[Current.Brush]);
+            if (GUILayout.Button(demoPlaying ? "Mostrando ejemplo... (clic: saltar)" : "Ver trazo de ejemplo (V)", GUILayout.Height(30))) StartDemo();
+            int total = Current.Strokes.Length;
+            if (demoPlaying)
+            {
+                int shown = Mathf.Min(demoStroke, total - 1);
+                GUILayout.Label("Ejemplo: trazo " + (shown + 1) + " de " + total + "\n" + StrokeStyle.Hint(Current.Ends[shown]));
+            }
+            else if (review == null && playerStrokes.Count < total)
+                GUILayout.Label("Tu turno: trazo " + (playerStrokes.Count + 1) + " de " + total + "\n" + StrokeStyle.Hint(Current.Ends[playerStrokes.Count]));
+            GUI.enabled = playerStrokes.Count > 0 || previous.HasValue;
+            if (GUILayout.Button("Revisar mi kanji (Enter)", GUILayout.Height(30))) RequestReview();
             GUI.enabled = true;
-            GUILayout.Label("Trazos para deshacer: " + undoHistory.Count);
+            if (review != null)
+            {
+                GUILayout.Label("Puntuacion: " + review.Score + " / 100   Estrellas: " + review.Stars + " de 3");
+                GUILayout.Label(review.Passed ? "Completado. Verde: bien | Naranja: regular | Rojo: corregir" : "Aun no: necesitas " + StrokeReview.PassScore + ". Mira los colores del papel.");
+                foreach (var note in review.Notes) GUILayout.Label("- " + note);
+            }
+            else GUILayout.Label("Sigue el ejemplo: el punto rojo marca donde empieza cada trazo.");
+            int bestScore = BestScore(Current);
+            if (bestScore >= 0) GUILayout.Label("Mejor puntuacion: " + bestScore);
 
             GUILayout.Space(8);
-            GUILayout.Label("Clic: comenzar grueso\nManten Shift y sigue: afinar a punta\nSuelta Shift: recuperar grosor\nCtrl: levantar rapido | Q/R: girar\n1/2/3: pincel | Ctrl+Z: deshacer\nC: borrar | N: modelo");
-            GUILayout.Space(12);
-            GUILayout.Label("Modelo: " + new[] { "Ichi - uno", "Ni - dos", "San - tres" }[referenceIndex]);
-            Rect reference = GUILayoutUtility.GetRect(100, 100);
-            if (Event.current.type == EventType.Repaint)
-            {
-                GUI.color = new Color(.97f, .94f, .86f);
-                GUI.DrawTexture(reference, Texture2D.whiteTexture);
-                GUI.color = new Color(.08f, .09f, .08f);
-                for (int i = 0; i <= referenceIndex; i++)
-                {
-                    float w = reference.width * (i == referenceIndex ? .7f : .5f);
-                    GUI.DrawTexture(new Rect(reference.center.x - w / 2, reference.center.y + (i - referenceIndex * .5f) * 24, w, 5), Texture2D.whiteTexture);
-                }
-                GUI.color = Color.white;
-            }
-            GUILayout.Space(12);
-            GUILayout.Label("Presion: " + Mathf.RoundToInt(contactPressure * 100) + "%");
+            GUILayout.Label("Pincel: " + brushNames[brushPreset]);
+            GUILayout.BeginHorizontal();
+            for (int i = 0; i < brushNames.Length; i++)
+                if (GUILayout.Button((brushPreset == i ? "> " : "") + brushNames[i], GUILayout.Height(26))) SelectBrush(i);
+            GUILayout.EndHorizontal();
+            bool guide = GUILayout.Toggle(showGuide, "Kanji tenue para repasar");
+            if (guide != showGuide) { showGuide = guide; RebuildOverlay(); }
+            GUI.enabled = undoHistory.Count > 0;
+            if (GUILayout.Button("Deshacer ultimo trazo (Ctrl+Z)", GUILayout.Height(28))) UndoLastStroke();
+            GUI.enabled = true;
+
+            GUILayout.Space(8);
+            GUILayout.Label("Clic: comenzar grueso\nManten Shift y sigue: afinar a punta\nSuelta Shift: recuperar grosor\nCtrl: levantar rapido | Q/R: girar\n1/2/3: pincel | Ctrl+Z: deshacer\nC: borrar" + (station.kanji.Length > 1 ? " | N: siguiente kanji" : ""));
+            float shownPressure = demoPlaying ? demoPressure : contactPressure;
+            GUILayout.Label((demoPlaying ? "Presion del ejemplo: " : "Presion: ") + Mathf.RoundToInt(shownPressure * 100) + "%");
             Rect meter = GUILayoutUtility.GetRect(100, 10);
             if (Event.current.type == EventType.Repaint)
             {
                 GUI.color = new Color(.2f, .23f, .22f);
                 GUI.DrawTexture(meter, Texture2D.whiteTexture);
-                GUI.color = new Color(.8f, .65f, .3f);
-                GUI.DrawTexture(new Rect(meter.x, meter.y, meter.width * contactPressure, meter.height), Texture2D.whiteTexture);
+                GUI.color = demoPlaying ? new Color(.75f, .15f, .1f) : new Color(.8f, .65f, .3f);
+                GUI.DrawTexture(new Rect(meter.x, meter.y, meter.width * shownPressure, meter.height), Texture2D.whiteTexture);
                 GUI.color = Color.white;
             }
             GUILayout.Label("Acercamiento");
             zoom = GUILayout.HorizontalSlider(zoom, .8f, 1.15f);
             GUILayout.Space(12);
-            if (GUILayout.Button("Borrar papel (C)", GUILayout.Height(30))) ClearPaper();
-            if (GUILayout.Button("Siguiente kanji (N)", GUILayout.Height(30))) NextReference();
-            if (GUILayout.Button("Levantarse (E / Esc)", GUILayout.Height(30))) SetPractice(false);
+            if (GUILayout.Button("Borrar papel (C)", GUILayout.Height(28))) ClearPaper();
+            if (station.kanji.Length > 1 && GUILayout.Button("Siguiente kanji (N)", GUILayout.Height(28))) NextReference();
+            if (GUILayout.Button("Dejar de escribir (E / Esc)", GUILayout.Height(28))) SetPractice(false);
             GUILayout.EndScrollView();
             GUILayout.EndArea();
         }
@@ -699,12 +954,12 @@ namespace KanjiBrush
                 if (player != null) Destroy(player.gameObject);
             }
             if (ink != null) Destroy(ink);
+            if (overlay != null) Destroy(overlay);
+            foreach (var s in stations) if (s.sheetTexture != null) Destroy(s.sheetTexture);
+            foreach (var texture in modelTextures.Values) if (texture != null) Destroy(texture);
             if (bristleMesh != null) Destroy(bristleMesh);
+            foreach (var mesh in meshes) if (mesh != null) Destroy(mesh);
             foreach (var material in materials) if (material != null) Destroy(material);
         }
     }
 }
-
-
-
-
