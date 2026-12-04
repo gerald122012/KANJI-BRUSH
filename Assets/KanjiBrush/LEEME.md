@@ -7,7 +7,7 @@ En Unity, espera la importacion y abre Kanji Brush > Abrir prueba de escritorio.
 Pulsa Play y selecciona Game. El escenario se construye al iniciar Play.
 
 ## Explorar
-Clic captura el mouse para mirar. WASD camina y Shift acelera. Esc libera el mouse.
+Clic captura el mouse para mirar. WASD camina y Shift acelera. Esc abre la pausa.
 Hay hojas de papel pegadas en los objetos. Al mirar una de cerca, su texto se
 pone rojo y el panel dice que kanji es, como se lee y que significa.
 E (o el boton Escribir) te pone frente a la hoja: escribes ahi mismo, de pie,
@@ -59,6 +59,74 @@ kanji con un sello rojo (tu dibujo dura la sesion; la mejor nota se guarda).
   elimina al compilar (GraphicsSettings, Fog stripping personalizado).
 - Kanji Brush > Capturas de las zonas guarda imagenes de cada zona en Capturas/.
   Codigo: BrushStudio.Look.cs, BrushStudio.Sound.cs y BrushStudio.Ui.cs.
+
+## Kanji que cobran vida
+Al aprobar un kanji por primera vez, el objeto de su hoja reacciona cuando
+dejas de escribir (E):
+- 一 二 三: se enciende una vela por kanji en la mesa.
+- 門: la puerta se abre y da paso a un patio con estanque y peces koi.
+- 木: el arbol sagrado florece. 川: llegan koi al rio. 山: aves sobre la montana.
+- 石: aparece una torre de piedras. 火: la linterna arde para siempre.
+- 水: la fuente empieza a correr. 日: el sol brilla de nuevo.
+- 月: cae la noche (estrellas, luciernagas y grillos). T: cambiar dia / noche.
+Las reacciones de los kanji ya completados se aplican al empezar.
+
+## Album, rango y tinta
+- B: album de sellos con los 12 kanji (tu trazo y tu sello, o la silueta y
+  donde buscarlo) y 6 kanji compuestos que se desbloquean: 明 林 森 炎 岩 間.
+  Desde el album se puede borrar el progreso.
+- Rango segun los kanji completados: Principiante, Aprendiz (8 kyu), ...,
+  Maestro del pincel.
+- Tus kanji aprobados se guardan como PNG (Application.persistentDataPath) y
+  vuelven a aparecer en las hojas la proxima vez.
+- Tinta: el pincel se gasta al escribir; con poca tinta el trazo sale seco y
+  rayado (kasure). F o el boton del panel: mojar el pincel en el suzuri.
+  Codigo: BrushStudio.Life.cs y BrushStudio.Album.cs.
+
+## Sensei, examenes y diploma
+- Meta del juego: el diploma del Sensei Kaito (12 kanji, 3 examenes y 3 ema).
+- Sensei: arrodillado en la sala. E para hablar: la primera vez explica el
+  juego; despues dice que falta y que hacer.
+- Campana del examen (patio del templo, junto al torii): E jala la cuerda.
+  Elige 3 kanji que ya completaste y los escribes de memoria, sin guia ni
+  ejemplo. Aprobar los 3 sube el rango Dan (Shodan, Nidan, Sandan).
+  Examen 1 pide 4 kanji completados, el 2 pide 8 y el 3 pide 12.
+- Al cumplir la meta, el sensei entrega el diploma con tu nombre, tus 12 kanji
+  y su sello. Se puede guardar como imagen.
+  Codigo: BrushStudio.Sensei.cs y BrushStudio.Exam.cs.
+
+## Ema (tablillas de deseos)
+- En el patio del templo hay un soporte de ema. Ahi se escriben los kanji
+  compuestos del album (明 林 森 炎 岩 間) cuando ya completaste sus partes.
+  Los bloqueados se ven como silueta; N cambia al siguiente desbloqueado.
+- Cada deseo aprobado queda colgado en el soporte (se balancea con el viento).
+  Premios: 1 deseo = pincel del maestro (laca negra y oro, la tinta dura el
+  doble); 2 = lluvia (L la activa o detiene) y el kanji secreto 雨 en una piedra
+  del templo; 3 = faroles en el cerezo (yozakura) y el kanji secreto 花.
+  Codigo: BrushStudio.Ema.cs.
+
+## Koi
+- E junto al estanque (despues de abrir la puerta 門) o junto al rio (despues
+  de 川): lanzas comida y los koi se acercan a comer.
+- Bendicion del koi: en el proximo examen puedes ver el ejemplo una vez (V o
+  el boton del panel). Codigo: BrushStudio.Koi.cs.
+
+## Inicio y pausa
+- El juego empieza en la pantalla de inicio: Jugar/Continuar, Como se juega,
+  Opciones y Salir.
+- Esc mientras exploras abre la pausa: continuar, opciones, volver al inicio
+  y salir. Opciones: volumen, sensibilidad del mouse y calidad grafica
+  (Baja: sin sombras ni postproceso; Media: sombras simples; Alta: completa).
+  Se guardan entre partidas. Codigo: BrushStudio.Menu.cs.
+
+## Revision automatica (sonido, FPS y VR)
+Editor/StudioCheck.cs revisa lo que no se ve en capturas: analiza cada sonido
+generado y lo guarda como WAV, mide los FPS por zona con calidad Alta, Media y
+Baja (mas un peor caso con noche, lluvia y todas las reacciones) y arranca la
+escena VR contando errores del juego. No cambia el progreso guardado.
+Unity.exe -projectPath <proyecto> -executeMethod KanjiBrush.Editor.StudioCheck.Run -checkDir <carpeta> [-checkVR]
+Resultado en una laptop con Intel UHD 620 (dentro del editor): 55-76 FPS de
+promedio en todas las zonas y calidades; peor caso 63 FPS en Alta.
 
 ## Pintar con presion continua
 El mouse no mide fuerza fisica; estas teclas simulan la carga sobre las cerdas:

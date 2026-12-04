@@ -146,5 +146,24 @@ namespace KanjiBrush
             S(.28f, .38f, .75f, .38f));
 
         public static readonly KanjiData[] All = { Ichi, Ni, San, Mon, Ki, Kawa, Yama, Ishi, Hi, Mizu, Nichi, Tsuki };
+
+        // Secret kanji, revealed by the ema wishes (not part of the 12 of the dojo).
+        public static readonly KanjiData Ame = new KanjiData("lluvia", "Ame", "lluvia", 1, "TTKTTTTT",
+            S(.12f, .9f, .88f, .9f),
+            S(.2f, .72f, .2f, .08f),
+            S(.2f, .72f, .8f, .72f, .8f, .12f, .72f, .06f),
+            S(.5f, .9f, .5f, .3f),
+            S(.31f, .6f, .38f, .53f),
+            S(.31f, .4f, .38f, .33f),
+            S(.62f, .6f, .69f, .53f),
+            S(.62f, .4f, .69f, .33f));
+        public static readonly KanjiData Hana = new KanjiData("flor", "Hana", "flor", 1, "TTTHTHK",
+            S(.1f, .8f, .9f, .8f),
+            S(.34f, .93f, .36f, .67f),
+            S(.66f, .93f, .64f, .67f),
+            S(.38f, .62f, .26f, .44f, .12f, .32f),
+            S(.27f, .48f, .27f, .06f),
+            S(.76f, .58f, .62f, .46f, .5f, .4f),
+            S(.56f, .64f, .56f, .14f, .62f, .08f, .88f, .08f, .9f, .2f));
     }
 }

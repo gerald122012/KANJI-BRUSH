@@ -49,6 +49,16 @@ namespace KanjiBrush
             skin.toggle.normal.textColor = skin.toggle.hover.textColor = skin.toggle.onNormal.textColor = skin.toggle.onHover.textColor = InkColor;
             skin.toggle.fontSize = 13;
             skin.scrollView.normal.background = null;
+
+            // Text fields look like a strip of fresh paper with a dark ink frame.
+            var field = FlatTexture(new Color32(252, 247, 234, 255), new Color32(92, 74, 58, 255));
+            var fieldFocus = FlatTexture(new Color32(255, 252, 242, 255), new Color32(158, 31, 22, 255));
+            skin.textField.normal.background = skin.textField.hover.background = field;
+            skin.textField.focused.background = skin.textField.onFocused.background = fieldFocus;
+            skin.textField.normal.textColor = skin.textField.hover.textColor = skin.textField.focused.textColor = InkColor;
+            skin.textField.border = new RectOffset(3, 3, 3, 3);
+            skin.textField.padding = new RectOffset(8, 8, 5, 5);
+            skin.textField.fontSize = 16;
         }
 
         static string Title(string text) => "<size=15><b><color=" + RedHex + ">" + text + "</color></b></size>";
