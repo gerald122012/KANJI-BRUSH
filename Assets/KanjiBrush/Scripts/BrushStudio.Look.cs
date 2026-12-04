@@ -27,6 +27,8 @@ namespace KanjiBrush
             public float glow;
             public Vector3 position;
             public float seed;
+            // Lit for good (the 火 lantern once its kanji is written).
+            public bool forced;
         }
 
         float[] washiTile;          // lightness offset per pixel of a 256 px washi tile
@@ -295,12 +297,14 @@ namespace KanjiBrush
                     triangles.Add(a + 1); triangles.Add(b); triangles.Add(b + 1);
                 }
             }
+            skyDirections = vertices.ToArray();
             var skyMesh = new Mesh { name = "Cielo" };
             skyMesh.SetVertices(vertices);
             skyMesh.SetColors(colors);
             skyMesh.SetTriangles(triangles, 0);
             skyMesh.RecalculateBounds();
             meshes.Add(skyMesh);
+            this.skyMesh = skyMesh;
             var sky = new GameObject("Cielo de atardecer", typeof(MeshFilter), typeof(MeshRenderer));
             skyDome = sky.transform;
             skyDome.SetParent(transform);
@@ -337,7 +341,7 @@ namespace KanjiBrush
             RenderSettings.fogEndDistance = 75;
 
             // Sun halo (blooms) behind the disc.
-            AddHalo(SunPosition + new Vector3(0, 0, .5f), 9, new Color(1f, .62f, .32f, .55f));
+            sunHalo = AddHalo(SunPosition + new Vector3(0, 0, .5f), 9, new Color(1f, .62f, .32f, .55f)).GetComponent<Renderer>().sharedMaterial;
         }
 
         void BuildPostProcessing(Camera target)
@@ -360,6 +364,7 @@ namespace KanjiBrush
             color.saturation.Override(6);
             color.colorFilter.Override(new Color(1f, .97f, .92f));
             var balance = volumeProfile.Add<WhiteBalance>(true);
+            whiteBalance = balance;
             balance.temperature.Override(6);
             var holder = new GameObject("Postproceso");
             holder.transform.SetParent(transform);
@@ -389,7 +394,7 @@ namespace KanjiBrush
         }
 
         // body: the part that glows. It lights up (color, halo and a small point light) when the player comes near.
-        void AddLantern(GameObject body, Color off, Color on, Vector3 lightPosition, float range, float intensity)
+        Lantern AddLantern(GameObject body, Color off, Color on, Vector3 lightPosition, float range, float intensity)
         {
             var material = MakeMaterial(off, true);
             body.GetComponent<Renderer>().sharedMaterial = material;
@@ -415,6 +420,7 @@ namespace KanjiBrush
             lantern.light.shadows = LightShadows.None;
             lantern.light.enabled = false;
             lanterns.Add(lantern);
+            return lantern;
         }
 
         GameObject PaperLantern(string label, Vector3 center, Color paper)
@@ -450,16 +456,17 @@ namespace KanjiBrush
             {
                 Vector3 offset = lantern.position - viewer;
                 offset.y = 0;
-                float target = offset.sqrMagnitude < 5.5f * 5.5f ? 1 : 0;
+                float target = lantern.forced || offset.sqrMagnitude < 5.5f * 5.5f ? 1 : 0;
                 lantern.glow = Mathf.MoveTowards(lantern.glow, target, Time.deltaTime * (target > lantern.glow ? 1.2f : .5f));
                 float flicker = 1 + .06f * Mathf.Sin(time * 13 + lantern.seed) + .05f * (Mathf.PerlinNoise(time * 3, lantern.seed) - .5f);
-                float g = lantern.glow * flicker;
+                // At night every lantern glows from afar; only the near ones (and forced) cast real light.
+                float g = Mathf.Max(lantern.glow, night * .85f) * flicker;
                 lantern.material.color = Color.Lerp(lantern.off, lantern.on, Mathf.Clamp01(g));
                 var haloColor = lantern.haloMaterial.color;
                 haloColor.a = .5f * Mathf.Clamp01(g);
                 lantern.haloMaterial.color = haloColor;
                 lantern.light.enabled = lantern.glow > .01f;
-                lantern.light.intensity = lantern.intensity * g;
+                lantern.light.intensity = lantern.intensity * lantern.glow * flicker * (lantern.forced ? 1.5f : 1);
             }
         }
 
@@ -628,6 +635,7 @@ namespace KanjiBrush
                 waterOffset += new Vector2(.012f, .045f) * Time.deltaTime;
                 waterMaterial.mainTextureOffset = waterOffset;
             }
+            UpdateLife(eye);
             UpdateSound();
         }
 

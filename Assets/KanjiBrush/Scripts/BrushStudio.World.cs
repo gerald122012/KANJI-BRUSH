@@ -21,6 +21,12 @@ namespace KanjiBrush
             public Texture2D sheetTexture;
             public Renderer sheetRenderer;
             public TextMesh sheetLabel;
+            // Sheet, pins, plaque and label: they move together when the object moves (the door).
+            public readonly List<Transform> parts = new List<Transform>();
+            public Transform pivot;
+            public Vector3 localPaper;
+            public Quaternion localRotation;
+            public bool hidden; // secret sheets, revealed by the ema wishes
             public KanjiData Current => kanji[index];
             public Vector3 Normal => rotation * Vector3.back;
         }
@@ -54,17 +60,26 @@ namespace KanjiBrush
             straw = MakeMaterial(new Color(.84f, .74f, .48f));
             pin = MakeMaterial(new Color(.75f, .1f, .07f));
 
+            compounds = BuildCompounds();
             Box("Outer ground", new Vector3(0, -.08f, 2), new Vector3(70, .1f, 70), Textured(new Color(.38f, .45f, .26f), noiseTexture, new Vector2(40, 40), .05f));
             BuildDojo();
             BuildGarden();
             BuildTemple();
+            BuildSensei();
+            BuildBellTower();
+            BuildEma();
+            BuildKoiFeeding();
+            DrawSheet(examStation);
         }
 
         void BuildDojo()
         {
             Box("Floor", new Vector3(0, -.06f, 1), new Vector3(5, .1f, 5), floorWood);
             Box("Back wall", new Vector3(0, 1.5f, 2.4f), new Vector3(5, 3, .1f), wall);
-            Box("Front wall", new Vector3(0, 1.5f, -1.5f), new Vector3(5, 3, .1f), wall);
+            // The front wall has an opening behind the door (it leads to the koi pond patio).
+            Box("Front wall", new Vector3(-2.1f, 1.5f, -1.5f), new Vector3(.8f, 3, .1f), wall);
+            Box("Front wall", new Vector3(.9f, 1.5f, -1.5f), new Vector3(3.2f, 3, .1f), wall);
+            Box("Front wall lintel", new Vector3(-1.2f, 2.565f, -1.5f), new Vector3(1, .87f, .1f), wall);
             Box("Ceiling", new Vector3(0, 3, .5f), new Vector3(5, .1f, 4), wall);
             // Openings: right to the garden, left to the temple yard.
             WallAlongZ("Left wall", -2.5f, -1.5f, 2.5f, 3, wall, -.4f);
@@ -94,14 +109,63 @@ namespace KanjiBrush
                 KanjiLibrary.Ichi, KanjiLibrary.Ni, KanjiLibrary.San);
             table.brushRest = new Vector3(.48f, .205f, -.1f);
 
-            // 門: a closed wooden door in the front wall, with a sheet stuck on it.
-            Box("Door", new Vector3(-1.2f, 1.05f, -1.42f), new Vector3(1, 2.1f, .06f), doorWood);
+            // Three candles at the back of the table: one lights up for each of 一 二 三.
+            for (int i = 0; i < 3; i++)
+            {
+                var candle = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                Place(candle, "Candle", new Vector3(-.74f + i * .12f, .855f, 1.08f), new Vector3(.04f, .055f, .04f), MakeMaterial(new Color(.95f, .92f, .84f)));
+                Destroy(candle.GetComponent<Collider>());
+                var flame = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                Place(flame, "Candle flame", new Vector3(-.74f + i * .12f, .935f, 1.08f), new Vector3(.018f, .035f, .018f), MakeMaterial(new Color(1f, .78f, .35f), true));
+                Destroy(flame.GetComponent<Collider>());
+                flame.SetActive(false);
+                candleFlames[i] = flame.transform;
+                candleHalos[i] = AddHalo(flame.transform.position, .22f, new Color(1f, .7f, .35f, 0));
+            }
+            // Suzuri (ink stone) with a little pool of ink, where the brush is dipped.
+            Box("Suzuri", new Vector3(.62f, .815f, 1.08f), new Vector3(.16f, .03f, .22f), black);
+            var inkPool = Box("Suzuri ink", new Vector3(.62f, .832f, 1.12f), new Vector3(.12f, .006f, .1f), MakeMaterial(new Color(.02f, .02f, .03f)));
+            inkPool.GetComponent<Renderer>().sharedMaterial.SetFloat("_Smoothness", .95f);
+            Destroy(inkPool.GetComponent<Collider>());
+
+            // 門: a wooden door in the front wall, with a sheet stuck on it. It hangs on a hinge
+            // (right side) so it can swing open into the room once its kanji is written.
+            doorPivot = new GameObject("Door hinge").transform;
+            doorPivot.SetParent(transform);
+            doorPivot.position = new Vector3(-.7f, 0, -1.42f);
+            var door = Box("Door", new Vector3(-1.2f, 1.05f, -1.42f), new Vector3(1, 2.1f, .06f), doorWood);
+            door.transform.SetParent(doorPivot, true);
             Box("Door frame", new Vector3(-1.74f, 1.1f, -1.42f), new Vector3(.08f, 2.2f, .1f), wood);
             Box("Door frame", new Vector3(-.66f, 1.1f, -1.42f), new Vector3(.08f, 2.2f, .1f), wood);
             Box("Door frame", new Vector3(-1.2f, 2.17f, -1.42f), new Vector3(1.16f, .08f, .1f), wood);
             var handle = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            Place(handle, "Door handle", new Vector3(-.8f, 1, -1.37f), Vector3.one * .06f, MakeMaterial(new Color(.75f, .6f, .25f)));
-            AddSheet("Sala de practica", "la puerta", new Vector3(-1.2f, 1.35f, -1.388f), Vector3.forward, Vector3.up, true, KanjiLibrary.Mon);
+            Place(handle, "Door handle", new Vector3(-1.6f, 1, -1.37f), Vector3.one * .06f, MakeMaterial(new Color(.75f, .6f, .25f)));
+            handle.transform.SetParent(doorPivot, true);
+            doorStation = AddSheet("Sala de practica", "la puerta", new Vector3(-1.2f, 1.35f, -1.388f), Vector3.forward, Vector3.up, true, KanjiLibrary.Mon);
+            AttachStation(doorStation, doorPivot);
+            BuildPondPatio();
+        }
+
+        // Behind the door: a small gravel patio with a koi pond, closed by a low fence.
+        void BuildPondPatio()
+        {
+            Box("Patio floor", new Vector3(0, -.06f, -3), new Vector3(5, .1f, 3), gravel);
+            WallAlongX("Patio fence", -4.5f, -2.5f, 2.5f, .9f, fence);
+            var pond = new Vector3(.2f, 0, -3.1f);
+            // An oval of water (a flattened cylinder) inside the ring of stones.
+            var pondWater = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            Place(pondWater, "Pond water", pond + new Vector3(0, .004f, 0), new Vector3(2.55f, .006f, 1.62f), water);
+            Destroy(pondWater.GetComponent<Collider>());
+            var random = new System.Random(4);
+            for (int i = 0; i < 16; i++)
+            {
+                float a = i / 16f * Mathf.PI * 2;
+                var rim = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                Place(rim, "Pond stone", pond + new Vector3(Mathf.Cos(a) * 1.3f, .04f, Mathf.Sin(a) * .84f),
+                    new Vector3(.34f + .12f * (float)random.NextDouble(), .16f, .3f + .1f * (float)random.NextDouble()), stone);
+            }
+            StoneLantern(new Vector3(-1.9f, 0, -3.9f), .9f);
+            for (int i = 0; i < 5; i++) AddKoi(pondKoi, i, 5);
         }
 
         void BuildGarden()
@@ -128,6 +192,7 @@ namespace KanjiBrush
             }
             Box("Tree plaque", treeBase + new Vector3(-.47f, 1.3f, 0), new Vector3(.04f, .62f, .72f), fence);
             AddSheet("Jardin", "el arbol", treeBase + new Vector3(-.492f, 1.3f, 0), Vector3.left, Vector3.up, true, KanjiLibrary.Ki);
+            for (int i = 0; i < 3; i++) AddKoi(riverKoi, i + 7, 3);
 
             // 川: a stream crossing the garden, a small bridge and a wooden sign on the bank.
             var river = Box("River", new Vector3(10, -.003f, .5f), new Vector3(.9f, .012f, 10), water);
@@ -216,7 +281,7 @@ namespace KanjiBrush
             var fireBox = Box("Lantern fire box", lantern + new Vector3(0, 1.55f, 0), new Vector3(.5f, .5f, .5f), stone);
             Box("Lantern roof", lantern + new Vector3(0, 1.88f, 0), new Vector3(.95f, .14f, .95f), stone);
             Box("Lantern top", lantern + new Vector3(0, 2.03f, 0), new Vector3(.3f, .16f, .3f), stone);
-            AddLantern(fireBox, new Color(.45f, .36f, .26f), new Color(1f, .82f, .5f), lantern + new Vector3(.45f, 1.55f, 0), 3.8f, 1.8f);
+            templeFire = AddLantern(fireBox, new Color(.45f, .36f, .26f), new Color(1f, .82f, .5f), lantern + new Vector3(.45f, 1.55f, 0), 3.8f, 1.8f);
             AddSheet("Patio del templo", "la linterna de piedra", lantern + new Vector3(.302f, .72f, 0), Vector3.right, Vector3.up, true, KanjiLibrary.Hi);
 
             // 水: a stone water basin with a bamboo spout.
@@ -233,6 +298,7 @@ namespace KanjiBrush
             // 日: the sun over the yard, and a stele facing it.
             var sun = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             Place(sun, "Sun", SunPosition, new Vector3(3, .05f, 3), MakeMaterial(new Color(1f, .62f, .30f), true));
+            sunDisc = sun.transform;
             Destroy(sun.GetComponent<Collider>());
             sun.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             sun.transform.rotation = Quaternion.Euler(90, 0, 0);
@@ -246,7 +312,7 @@ namespace KanjiBrush
             moon.GetComponent<MeshFilter>().sharedMesh = CrescentMesh(1.1f);
             moon.GetComponent<MeshRenderer>().sharedMaterial = MakeMaterial(new Color(1f, .96f, .82f), true);
             moon.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            AddHalo(new Vector3(-26.3f, 9, .3f), 4.5f, new Color(1f, .92f, .82f, .35f));
+            moonHalo = AddHalo(new Vector3(-26.3f, 9, .3f), 4.5f, new Color(1f, .92f, .82f, .35f)).GetComponent<Renderer>().sharedMaterial;
             Box("Moon stele", new Vector3(-11.1f, .85f, .3f), new Vector3(.3f, 1.7f, .85f), stone);
             AddSheet("Patio del templo", "la piedra de la luna", new Vector3(-10.948f, 1.25f, .3f), Vector3.right, Vector3.up, true, KanjiLibrary.Tsuki);
 
@@ -275,6 +341,7 @@ namespace KanjiBrush
             sheet.transform.rotation = rotation;
             Destroy(sheet.GetComponent<Collider>());
             station.sheetRenderer = sheet.GetComponent<Renderer>();
+            station.parts.Add(sheet.transform);
             Vector3 right = rotation * Vector3.right;
             if (pins)
                 foreach (float side in new[] { -1f, 1f })
@@ -283,13 +350,16 @@ namespace KanjiBrush
                         Vector3.one * .02f, pin);
                     p.transform.rotation = rotation;
                     Destroy(p.GetComponent<Collider>());
+                    station.parts.Add(p.transform);
                 }
             Vector3 labelPosition = center + up * (paperSize.y * .5f + .08f);
             var plaque = Box("Label plaque", labelPosition + normal * .006f, new Vector3(.66f, .13f, .012f), doorWood);
             plaque.transform.rotation = rotation;
             Destroy(plaque.GetComponent<Collider>());
+            station.parts.Add(plaque.transform);
             station.sheetLabel = Label("", labelPosition + normal * .014f, .03f, LabelColor).GetComponent<TextMesh>();
             station.sheetLabel.transform.rotation = rotation;
+            station.parts.Add(station.sheetLabel.transform);
             stations.Add(station);
             DrawSheet(station);
             return station;
@@ -368,6 +438,7 @@ namespace KanjiBrush
             float bestScore = float.MinValue;
             foreach (var candidate in stations)
             {
+                if (candidate == examStation || candidate.hidden) continue; // the exam sheet is reached by ringing the bell
                 Vector3 toPaper = candidate.paper - eye;
                 float distance = toPaper.magnitude;
                 if (distance > 2.4f || distance < .05f) continue;
@@ -409,7 +480,29 @@ namespace KanjiBrush
         // player's own brushwork with a red seal.
         void DrawSheet(Station target)
         {
+            if (target == examStation)
+            {
+                // A blank sheet: the exam is written from memory.
+                target.sheetTexture.SetPixels32(sheetBase);
+                target.sheetTexture.Apply(false);
+                target.sheetLabel.text = "Examen del sensei";
+                return;
+            }
+            if (DrawEmaSheet(target)) return;
             var kanji = target.Current;
+            int best = BestScore(kanji);
+            target.sheetTexture.SetPixels32(SheetPixels(kanji, false));
+            target.sheetTexture.Apply(false);
+            string text = kanji.Reading + " - " + kanji.Meaning;
+            if (best >= 0) text += "\nMejor: " + best + (best >= StrokeReview.PassScore ? " (completado)" : "");
+            target.sheetLabel.text = text;
+            albumDirty = true;
+        }
+
+        // What a sheet shows: the player's approved brushwork with a red seal, or the model.
+        // faded: a pale model, for kanji still missing in the album.
+        Color32[] SheetPixels(KanjiData kanji, bool faded)
+        {
             int best = BestScore(kanji);
             Color32[] buffer;
             if (artByKanji.TryGetValue(kanji.Id, out var art)) buffer = (Color32[])art.Clone();
@@ -418,7 +511,8 @@ namespace KanjiBrush
                 buffer = (Color32[])sheetBase.Clone();
                 var mapping = PaperMapping(SheetResolution);
                 for (int i = 0; i < kanji.Strokes.Length; i++)
-                    DrawBrushStroke(buffer, SheetResolution, kanji.Strokes[i], kanji.Ends[i], mapping, brushSizes[kanji.Brush], new Color32(25, 22, 20, 255), 0, 1);
+                    DrawBrushStroke(buffer, SheetResolution, kanji.Strokes[i], kanji.Ends[i], mapping, brushSizes[kanji.Brush],
+                        faded ? new Color32(214, 206, 190, 255) : new Color32(25, 22, 20, 255), 0, 1);
             }
             if (best >= StrokeReview.PassScore)
             {
@@ -427,11 +521,7 @@ namespace KanjiBrush
                 StampDisc(buffer, SheetResolution, seal, 10, 12, PaperTone);
                 StampDisc(buffer, SheetResolution, seal, 5, 6, new Color32(190, 35, 25, 255));
             }
-            target.sheetTexture.SetPixels32(buffer);
-            target.sheetTexture.Apply(false);
-            string text = kanji.Reading + " - " + kanji.Meaning;
-            if (best >= 0) text += "\nMejor: " + best + (best >= StrokeReview.PassScore ? " (completado)" : "");
-            target.sheetLabel.text = text;
+            return buffer;
         }
 
         // A small picture of the model kanji for the on-screen panels.
